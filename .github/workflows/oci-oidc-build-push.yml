@@ -1,0 +1,501 @@
+name: Reusable OCI OIDC Keyless Build & Push
+
+# Centrally maintained reusable workflow for zero-static-secret container builds on
+# GitHub Actions. Uses short-lived native GitHub OIDC tokens (`id-token: write`),
+# BuildKit provenance/SBOM attestations, strict default-deny Dockerfile/.dockerignore
+# secret gating, and keyless Sigstore Cosign signing.
+#
+# Local workstations use `locksmith docker-build` (hardware Touch ID / TPM2);
+# ephemeral CI runners MUST use native OIDC federation rather than static keys.
+
+on:
+  workflow_call:
+    inputs:
+      registry:
+        description: "Target OCI registry host (currently restricted to ghcr.io)"
+        required: false
+        type: string
+        default: "ghcr.io"
+      dockerfile:
+        description: "Relative path to Dockerfile inside repository"
+        required: false
+        type: string
+        default: "Dockerfile"
+      context:
+        description: "Relative BuildKit context directory inside repository"
+        required: false
+        type: string
+        default: "."
+      verify_git_signature:
+        description: "Require cryptographically signed release commit (G|U|E) on tag pushes"
+        required: false
+        type: boolean
+        default: true
+      enable_cosign:
+        description: "Keyless OIDC sign and verify pushed OCI image digest with Sigstore Cosign"
+        required: false
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+
+jobs:
+  oci-oidc-build-push:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      packages: write
+      id-token: write
+      attestations: write
+    env:
+      DOCKER_BUILDKIT: "1"
+      REGISTRY: ${{ inputs.registry }}
+      DOCKERFILE_PATH: ${{ inputs.dockerfile }}
+      CONTEXT_DIR: ${{ inputs.context }}
+      IMAGE_NAME: ${{ github.repository }}
+      BUILDER_NAME: oci-builder-${{ github.run_id }}-${{ github.run_attempt }}
+    steps:
+      - name: Checkout repository (SHA-pinned)
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Verify release commit cryptographic signature
+        if: ${{ inputs.verify_git_signature && github.ref_type == 'tag' }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          sig_status="$(git log -1 --format='%G?')"
+          echo "Release HEAD commit signature status: $sig_status"
+          case "$sig_status" in
+            G|U|E) ;;
+            *)
+              echo "::error::Release commit signature status '${sig_status}' is not valid/signed. Sign locally with 'git commit -S' or 'locksmith git-sign'."
+              exit 1
+              ;;
+          esac
+
+      - name: Pre-build Dockerfile & .dockerignore secret hygiene gate (default-deny)
+        id: gate
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import json, os, pathlib, posixpath, re, sys
+
+          # 0. Validate caller-supplied workflow inputs fail-closed (no silent trimming or mutation).
+          registry = os.environ.get("REGISTRY", "")
+          if registry != "ghcr.io":
+              sys.exit(f"BLOCKED: Only exact 'ghcr.io' registry is supported by this reusable OIDC workflow (got {registry!r}).")
+
+          repo_root = pathlib.Path.cwd().resolve()
+          def safe_rel_path(val: str, label: str) -> pathlib.Path:
+              if not val or val != val.strip():
+                  sys.exit(f"BLOCKED: {label} path must not be empty or have leading/trailing whitespace ({val!r}).")
+              if val.startswith(("/", "-")) or "\\" in val or any(ord(c) < 32 or ord(c) == 127 for c in val):
+                  sys.exit(f"BLOCKED: Unsafe {label} path {val!r}.")
+              parts = val.split("/")
+              if ".." in parts:
+                  sys.exit(f"BLOCKED: Path traversal segment '..' disallowed in {label} path {val!r}.")
+              cur = pathlib.Path(".")
+              for seg in parts:
+                  if seg in ("", "."):
+                      continue
+                  cur = cur / seg
+                  if cur.is_symlink():
+                      sys.exit(f"BLOCKED: Symlink component {str(cur)!r} disallowed in {label} path.")
+              p = pathlib.Path(posixpath.normpath(val))
+              if p.as_posix().startswith("-") or p.is_symlink() or not p.resolve().is_relative_to(repo_root):
+                  sys.exit(f"BLOCKED: {label} path {val!r} is unsafe or escapes repository root.")
+              return p
+
+          df = safe_rel_path(os.environ.get("DOCKERFILE_PATH", "Dockerfile"), "dockerfile")
+          ctx_dir = safe_rel_path(os.environ.get("CONTEXT_DIR", "."), "context")
+          if not ctx_dir.exists() or ctx_dir.is_symlink() or not ctx_dir.is_dir():
+              sys.exit(f"BLOCKED: Build context {str(ctx_dir)!r} must be a regular non-symlink directory.")
+          if not df.exists() or df.is_symlink() or not df.is_file():
+              sys.exit(f"BLOCKED: Dockerfile {str(df)!r} must be a regular non-symlink file.")
+
+          def strict_read_lines(path_obj: pathlib.Path, label: str) -> tuple[str, list[str]]:
+              # Use read_bytes() + strict UTF-8 decoding (never universal-newline read_text() or errors="replace").
+              try:
+                  text = path_obj.read_bytes().decode("utf-8-sig", errors="strict")
+              except UnicodeDecodeError:
+                  sys.exit(f"BLOCKED: Invalid UTF-8 byte sequence in {label}.")
+              # Default-deny character policy: allow only printable chars + ASCII space/tab/LF/CR
+              # so Python and Go bufio.ScanLines / unicode.IsSpace can never diverge.
+              for c in text:
+                  o = ord(c)
+                  if (o < 32 and c not in ("\t", "\n", "\r")) or o == 127 or (c.isspace() and c not in (" ", "\t", "\n", "\r")):
+                      sys.exit(f"BLOCKED: Disallowed control or non-ASCII whitespace {c!r} in {label}.")
+              lines = []
+              for ln in text.split("\n"):
+                  if ln.endswith("\r"):
+                      ln = ln[:-1]
+                  if "\r" in ln:
+                      sys.exit(f"BLOCKED: Bare CR ('\\r') disallowed in {label}.")
+                  lines.append(ln)
+              return text, lines
+
+          raw_text, raw_lines = strict_read_lines(df, str(df))
+
+          # 1. Parse leading BuildKit parser directives (`# key=value`) before first non-directive line.
+          escape_char = "\\"
+          allowed_syntax_re = re.compile(r"^(?:docker\.io/)?docker/dockerfile:1(?:\.[0-9]+(?:\.[0-9]+)?)?$")
+          directive_re = re.compile(r"^#\s*([a-zA-Z]+)\s*=\s*(.+?)\s*$")
+          seen_directives = set()
+          idx = 0
+          while idx < len(raw_lines):
+              m = directive_re.match(raw_lines[idx].strip())
+              if not m:
+                  break
+              dkey = m.group(1).lower()
+              dval = m.group(2).strip()
+              if dkey in seen_directives:
+                  break
+              seen_directives.add(dkey)
+              if dkey == "escape":
+                  if dval not in ("\\", "`"):
+                      sys.exit(f"BLOCKED: Unsupported Dockerfile escape directive {dval!r}.")
+                  escape_char = dval
+              elif dkey == "syntax":
+                  if not allowed_syntax_re.match(dval):
+                      sys.exit(f"BLOCKED: Untrusted external BuildKit # syntax= frontend {dval!r}.")
+              idx += 1
+
+          # 2. Strict default-deny: reject BuildKit heredoc syntax (`<<`) in Dockerfile instructions
+          #    so heredoc bodies/terminators cannot desynchronize continuation or hide instructions.
+          for raw in raw_lines[idx:]:
+              s = raw.strip()
+              if s and not s.startswith("#") and "<<" in s:
+                  sys.exit("BLOCKED: BuildKit heredoc syntax ('<<') is disallowed in gated Dockerfiles.")
+
+          # 3. Canonicalize logical Dockerfile instructions matching BuildKit exact lineContinuationRegex
+          #    (`^(?:(.*[^<esc>]))?<esc>[ \t]*$`: double-escape `\\` is NOT a continuation).
+          cont_re = re.compile(rf"^(?:(.*[^{re.escape(escape_char)}]))?{re.escape(escape_char)}[ \t]*$")
+          instructions = []
+          buf = []
+          for raw in raw_lines[idx:]:
+              stripped = raw.strip(" \t")
+              if not stripped or stripped.startswith("#"):
+                  continue
+              cm = cont_re.match(raw)
+              if cm:
+                  buf.append(cm.group(1) or "")
+                  continue
+              buf.append(raw)
+              joined = "".join(buf).strip(" \t")
+              if joined:
+                  instructions.append(joined)
+              buf = []
+          if buf:
+              joined = "".join(buf).strip(" \t")
+              if joined:
+                  instructions.append(joined)
+          for stmt in instructions:
+              if "<<" in stmt:
+                  sys.exit("BLOCKED: BuildKit heredoc syntax ('<<') is disallowed in gated Dockerfiles.")
+
+          def split_env_tokens(text: str, esc: str) -> list[str]:
+              tokens, cur, quote, escaped = [], [], "", False
+              for ch in text:
+                  if escaped:
+                      cur.append(ch)
+                      escaped = False
+                      continue
+                  if ch == esc and quote != "'":
+                      escaped = True
+                      continue
+                  if quote:
+                      if ch == quote:
+                          quote = ""
+                      else:
+                          cur.append(ch)
+                      continue
+                  if ch in ("'", '"'):
+                      quote = ch
+                      continue
+                  if ch.isspace():
+                      if cur:
+                          tokens.append("".join(cur))
+                          cur = []
+                      continue
+                  cur.append(ch)
+              if escaped:
+                  cur.append(esc)
+              if cur:
+                  tokens.append("".join(cur))
+              return tokens
+
+          # 4. High-confidence literal secret prefix scan (never print raw values).
+          literal_secret_patterns = [
+              ("AWS_ACCESS_KEY_ID", re.compile(r"\b(?:AKIA|ASIA)[0-9A-Z]{16}\b")),
+              ("GITHUB_PAT", re.compile(r"\b(?:gh[pousr]_[a-zA-Z0-9]{36,255}|github_pat_[a-zA-Z0-9_]{22,255})\b")),
+              ("ANTHROPIC_API_KEY", re.compile(r"\bsk-ant-[a-zA-Z0-9_\-]{20,}\b")),
+              ("OPENAI_API_KEY", re.compile(r"\bsk-(?:proj-|svcacct-|admin-)[a-zA-Z0-9_\-]{20,}\b")),
+              ("GOOGLE_API_KEY", re.compile(r"\bAIza[0-9A-Za-z\-_]{35}\b")),
+              ("PRIVATE_KEY", re.compile(r"-----BEGIN (?:(?:RSA|EC|DSA|OPENSSH|PGP|ENCRYPTED|ED25519) )?PRIVATE KEY-----")),
+          ]
+          for label, pat in literal_secret_patterns:
+              if pat.search(raw_text) or any(pat.search(s) for s in instructions):
+                  sys.exit(f"BLOCKED: High-confidence secret literal ({label}) detected in Dockerfile.")
+
+          sensitive_re = re.compile(
+              r"(?:SECRET|TOKEN|PASS(?:WORD|WD)?|(?:^|[_-])PWD(?:$|[_-])|API[_-]?KEY|PRIVATE[_-]?KEY|ACCESS[_-]?KEY|AUTH|CRED|(?:^|[_-])PAT(?:$|[_-])|BEARER|SIGNING[_-]?KEY)",
+              re.IGNORECASE,
+          )
+          direct_secret_re = re.compile(
+              r"(?:^|/)(?:\.env(?:\..+)?|\.git(?:/.*)?|\.npmrc|\.pypirc|\.netrc|id_rsa(?:\..*)?|id_ed25519(?:\..*)?|[^/]+\.(?:pem|key|p12|pfx))$",
+              re.IGNORECASE,
+          )
+
+          def normalize_src(src: str) -> str:
+              s = src.strip().replace("\\", "/")
+              if not s or s == "/":
+                  return "."
+              while s.startswith("/"):
+                  s = s[1:]
+              if not s:
+                  return "."
+              return posixpath.normpath(s)
+
+          has_broad_copy = False
+          for stmt in instructions:
+              cur = stmt.strip()
+              while True:
+                  parts = cur.split(None, 1)
+                  if not parts:
+                      break
+                  if parts[0].upper() == "ONBUILD" and len(parts) > 1:
+                      cur = parts[1].strip()
+                      continue
+                  break
+              parts = cur.split(None, 1)
+              if not parts:
+                  continue
+              kw = parts[0].upper()
+              rest = parts[1].strip() if len(parts) > 1 else ""
+
+              if kw in ("ARG", "ENV"):
+                  tokens = split_env_tokens(rest, escape_char)
+                  if kw == "ENV" and tokens and "=" not in tokens[0]:
+                      if sensitive_re.search(tokens[0]):
+                          sys.exit(f"BLOCKED: Secret-bearing ENV {tokens[0]!r} in Dockerfile. Use BuildKit --mount=type=secret.")
+                  else:
+                      for tok in tokens:
+                          k = tok.split("=", 1)[0]
+                          if sensitive_re.search(k):
+                              sys.exit(f"BLOCKED: Secret-bearing {kw} {k!r} in Dockerfile. Use BuildKit --mount=type=secret.")
+              elif kw in ("COPY", "ADD"):
+                  r = rest
+                  from_stage = False
+                  while r.startswith("--"):
+                      sp = r.split(None, 1)
+                      if sp[0].lower().startswith("--from="):
+                          from_stage = True
+                          break
+                      r = sp[1].strip() if len(sp) > 1 else ""
+                  if from_stage:
+                      continue
+                  sources = []
+                  if r.startswith("[") and r.endswith("]"):
+                      try:
+                          arr = json.loads(r)
+                      except Exception:
+                          sys.exit(f"BLOCKED: Malformed JSON-array COPY/ADD instruction: {stmt!r}.")
+                      if not isinstance(arr, list) or len(arr) < 2 or not all(isinstance(x, str) for x in arr):
+                          sys.exit(f"BLOCKED: Invalid JSON-array COPY/ADD instruction: {stmt!r}.")
+                      sources = arr[:-1]
+                  else:
+                      # Match BuildKit parseMaybeJSONToList: shell-form COPY/ADD splits on whitespace
+                      # (quotes are literal filename chars, never grouping delimiters).
+                      toks = r.split()
+                      if len(toks) >= 2:
+                          sources = toks[:-1]
+                  for src in sources:
+                      if "$" in src:
+                          sys.exit(f"BLOCKED: Dynamic variable expansion in COPY/ADD source {src!r} is disallowed.")
+                      norm = normalize_src(src)
+                      if direct_secret_re.search(norm):
+                          sys.exit(f"BLOCKED: Direct COPY/ADD of sensitive path {src!r} in Dockerfile.")
+                      if norm in (".", "..") or norm.startswith("../") or any(c in norm for c in ("*", "?", "[")):
+                          has_broad_copy = True
+
+          def dockerignore_match(pattern: str, rel_path: str) -> bool:
+              pat = pattern.strip()
+              while pat.startswith("/"):
+                  pat = pat[1:]
+              pat = pat.rstrip("/")
+              if not pat:
+                  return False
+              pat = posixpath.normpath(pat)
+              if pat == ".":
+                  return False
+              if pat in ("*", "**"):
+                  return True
+              parts = rel_path.split("/")
+              prefixes = ["/".join(parts[:i]) for i in range(1, len(parts) + 1)]
+              regex_parts = []
+              i = 0
+              while i < len(pat):
+                  if pat[i:i+2] == "**":
+                      if i + 2 < len(pat) and pat[i+2] == "/":
+                          regex_parts.append("(?:.*/)?")
+                          i += 3
+                      else:
+                          regex_parts.append(".*")
+                          i += 2
+                  elif pat[i] == "*":
+                      regex_parts.append("[^/]*")
+                      i += 1
+                  elif pat[i] == "?":
+                      regex_parts.append("[^/]")
+                      i += 1
+                  else:
+                      regex_parts.append(re.escape(pat[i]))
+                      i += 1
+              rx = re.compile("^" + "".join(regex_parts) + "$")
+              return any(rx.match(p) for p in prefixes)
+
+          def is_ignored(rules: list[tuple[bool, str]], rel_path: str) -> bool:
+              ignored = False
+              for negated, pat in rules:
+                  if dockerignore_match(pat, rel_path):
+                      ignored = not negated
+              return ignored
+
+          if has_broad_copy:
+              # Honor BuildKit precedence: <Dockerfile>.dockerignore overrides <context>/.dockerignore.
+              df_di = pathlib.Path(str(df) + ".dockerignore")
+              di = df_di if (df_di.exists() or df_di.is_symlink()) else (ctx_dir / ".dockerignore")
+              if not di.exists() or di.is_symlink() or not di.is_file():
+                  sys.exit(f"BLOCKED: Broad COPY/ADD requires a regular non-symlink {di.name} file.")
+              _, di_lines = strict_read_lines(di, di.name)
+              rules = []
+              for raw in di_lines:
+                  line = raw.strip(" \t")
+                  if not line or line.startswith("#"):
+                      continue
+                  negated = line.startswith("!")
+                  pat = line[1:].strip(" \t") if negated else line
+                  # Strict default-deny on ALL rules (positive & negated): reject \ [ ] so Linux
+                  # moby/patternmatcher escape/char-class semantics can never diverge from this gate.
+                  if any(c in pat for c in ("[", "]", "\\")):
+                      sys.exit(f"BLOCKED: {di.name} rule {line!r} uses character-class or backslash metacharacters.")
+                  if pat:
+                      rules.append((negated, pat))
+              if not rules:
+                  sys.exit(f"BLOCKED: {di.name} is empty.")
+              for canary in (".env", ".env.local", ".git", ".git/config"):
+                  if not is_ignored(rules, canary):
+                      sys.exit(f"BLOCKED: {di.name} does not exclude {canary!r} (required for broad COPY/ADD).")
+
+          gh_out = os.environ.get("GITHUB_OUTPUT")
+          if gh_out:
+              with open(gh_out, "a", encoding="utf-8") as fh:
+                  fh.write(f"registry={registry}\n")
+                  fh.write(f"dockerfile={df.as_posix()}\n")
+                  fh.write(f"context={ctx_dir.as_posix()}\n")
+
+          print("Pre-build Dockerfile & .dockerignore hygiene passed.")
+          PY
+
+      - name: Configure Buildx docker-container driver (required for provenance & SBOM attestations)
+        shell: bash
+        run: |
+          set -euo pipefail
+          docker buildx create --name "$BUILDER_NAME" --driver docker-container --bootstrap
+
+      - name: Authenticate to GHCR with short-lived GITHUB_TOKEN (zero static registry keys)
+        id: login
+        shell: bash
+        env:
+          GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          VALIDATED_REGISTRY: ${{ steps.gate.outputs.registry }}
+        run: |
+          set -euo pipefail
+          printf '%s' "$GHCR_TOKEN" | docker login "$VALIDATED_REGISTRY" --username "$GITHUB_ACTOR" --password-stdin
+
+      - name: Build and push OCI image with BuildKit
+        id: build
+        shell: bash
+        env:
+          VALIDATED_REGISTRY: ${{ steps.gate.outputs.registry }}
+          VALIDATED_DOCKERFILE: ${{ steps.gate.outputs.dockerfile }}
+          VALIDATED_CONTEXT: ${{ steps.gate.outputs.context }}
+        run: |
+          set -euo pipefail
+          IMAGE_LOWER="$(printf '%s' "$IMAGE_NAME" | tr '[:upper:]' '[:lower:]')"
+          if [[ "${GITHUB_REF_TYPE:-}" == "tag" && "${GITHUB_REF_NAME:-}" =~ ^v[0-9A-Za-z._-]{1,126}$ ]]; then
+            TAG="${GITHUB_REF_NAME}"
+          else
+            TAG="sha-${GITHUB_SHA::12}"
+          fi
+          FULL_REF="${VALIDATED_REGISTRY}/${IMAGE_LOWER}:${TAG}"
+          META_FILE="$(mktemp "${RUNNER_TEMP}/image-meta.XXXXXX.json")"
+          trap 'rm -f "$META_FILE"' EXIT
+
+          docker buildx build \
+            --builder "$BUILDER_NAME" \
+            --file "$VALIDATED_DOCKERFILE" \
+            --provenance=mode=max \
+            --sbom=true \
+            --metadata-file "$META_FILE" \
+            --push \
+            -t "$FULL_REF" \
+            -- "$VALIDATED_CONTEXT"
+
+          DIGEST="$(jq -r '."containerimage.digest" // empty' "$META_FILE")"
+          if [[ ! "$DIGEST" =~ ^sha256:[0-9a-f]{64}$ ]]; then
+            echo "ERROR: Invalid or missing containerimage.digest: ${DIGEST}" >&2
+            exit 1
+          fi
+          printf 'image=%s/%s\n' "$VALIDATED_REGISTRY" "$IMAGE_LOWER" >> "$GITHUB_OUTPUT"
+          printf 'digest=%s\n' "$DIGEST" >> "$GITHUB_OUTPUT"
+
+      - name: Attest OCI build provenance via GitHub OIDC
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-name: ${{ steps.build.outputs.image }}
+          subject-digest: ${{ steps.build.outputs.digest }}
+          push-to-registry: true
+
+      - name: Install Sigstore Cosign (SHA-pinned)
+        if: ${{ inputs.enable_cosign }}
+        uses: sigstore/cosign-installer@d7d6bc7722e3daa8354c50bcb52f4837da5e9b6a # v3.8.1
+
+      - name: Keyless OIDC sign and verify OCI image digest
+        if: ${{ inputs.enable_cosign }}
+        shell: bash
+        env:
+          IMAGE_REF: ${{ steps.build.outputs.image }}
+          IMAGE_DIGEST: ${{ steps.build.outputs.digest }}
+          CALLER_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          if [[ ! "$IMAGE_DIGEST" =~ ^sha256:[0-9a-f]{64}$ ]]; then
+            echo "ERROR: Refusing to sign unvalidated digest." >&2
+            exit 1
+          fi
+          cosign sign --yes "${IMAGE_REF}@${IMAGE_DIGEST}"
+          cosign verify \
+            --certificate-oidc-issuer "https://token.actions.githubusercontent.com" \
+            --certificate-identity-regexp "^https://github\.com/bonjoski/\.github/\.github/workflows/oci-oidc-build-push\.yml@" \
+            --certificate-github-workflow-repository "$CALLER_REPO" \
+            --certificate-github-workflow-ref "$GITHUB_REF" \
+            --certificate-github-workflow-sha "$GITHUB_SHA" \
+            "${IMAGE_REF}@${IMAGE_DIGEST}"
+
+      - name: Cleanup Buildx builder and logout registry credentials
+        if: always()
+        shell: bash
+        env:
+          VALIDATED_REGISTRY: ${{ steps.gate.outputs.registry }}
+          DID_LOGIN: ${{ steps.login.outcome }}
+        run: |
+          docker buildx rm --force "$BUILDER_NAME" || true
+          if [[ "$DID_LOGIN" == "success" && -n "$VALIDATED_REGISTRY" ]]; then
+            docker logout "$VALIDATED_REGISTRY" || true
+          fi

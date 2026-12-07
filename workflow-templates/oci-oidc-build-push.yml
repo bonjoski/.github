@@ -1,0 +1,33 @@
+name: OCI OIDC Keyless Build & Push
+
+# Starter workflow template calling the reusable OCI OIDC build & push workflow
+# in bonjoski/.github. Uses short-lived native GitHub OIDC tokens (`id-token: write`),
+# BuildKit provenance/SBOM attestations, pre-build Dockerfile/.dockerignore secret
+# hygiene gating, and keyless Sigstore Cosign signing with zero static keys.
+#
+# Local workstations use `locksmith docker-build` (hardware Touch ID / TPM2);
+# ephemeral CI runners MUST use native OIDC federation rather than static keys.
+
+permissions:
+  contents: read
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+
+jobs:
+  oci-oidc-build-push:
+    permissions:
+      contents: read
+      packages: write
+      id-token: write
+      attestations: write
+    uses: bonjoski/.github/.github/workflows/oci-oidc-build-push.yml@main
+    with:
+      registry: ghcr.io
+      dockerfile: Dockerfile
+      context: .
+      verify_git_signature: true
+      enable_cosign: true

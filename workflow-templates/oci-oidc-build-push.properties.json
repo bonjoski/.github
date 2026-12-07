@@ -1,0 +1,17 @@
+{
+  "name": "OCI OIDC Keyless Build & Push",
+  "description": "Container build and push workflow to GHCR with SHA-pinned actions, short-lived native GitHub OIDC tokens (id-token: write), BuildKit provenance/SBOM, pre-build Dockerfile hygiene gating, and keyless Sigstore Cosign signing with zero static keys.",
+  "iconName": "octicon shield-lock",
+  "categories": [
+    "Security",
+    "Deployment",
+    "Docker",
+    "Go",
+    "Node.js",
+    "Python",
+    "Rust"
+  ],
+  "filePatterns": [
+    "^Dockerfile$"
+  ]
+}
