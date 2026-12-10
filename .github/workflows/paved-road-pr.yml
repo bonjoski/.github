@@ -1,7 +1,7 @@
 name: Paved-Road Diff-Only PR Gate
 
 # Reusable open-source Stage 4A PR gate (<30s diff-only proven checks).
-# Installs SHA-256-pinned bonjoski release binaries (fail-closed; zero silent skips),
+# Installs SHA-512-pinned bonjoski release binaries (fail-closed; zero silent skips),
 # runs argus (dependency/slopsquat audit), soulcaster (differential AST patch gate),
 # and optional aegisbox (local loopback AI-safety abuse-case suite), then formats
 # strictly proven findings via scripts/format_fixforward_pr.py.
@@ -107,7 +107,7 @@ jobs:
           path: ~/.local/bin
           key: bonjoski-tools-linux-amd64-${{ hashFiles('.paved-road-kit/scripts/pinned-tools.json') }}
 
-      - name: Install SHA-256-verified bonjoski binaries (fail-closed)
+      - name: Install SHA-512-verified bonjoski binaries (fail-closed)
         env:
           RUN_ARGUS: ${{ inputs.run_argus }}
           RUN_SOULCASTER: ${{ inputs.run_soulcaster }}

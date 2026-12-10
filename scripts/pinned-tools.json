@@ -1,6 +1,6 @@
 {
-  "schema_version": "1.0.0",
-  "updated_at": "2026-11-22",
+  "schema_version": "2.0.0",
+  "updated_at": "2026-12-10",
   "tools": {
     "argus": {
       "version": "v0.11.0",
@@ -8,11 +8,13 @@
       "platforms": {
         "linux_amd64": {
           "url": "https://github.com/bonjoski/argus/releases/download/v0.11.0/argus_0.11.0_linux_amd64.tar.gz",
-          "sha256": "19d1905f46722d2002d8f7cef92e2f7508103096652eeab16a788014c14c1fc9"
+          "sha512": "18ddba2e95b51550ae88d5d9d45abfe859e48d228d3ce3d2bf1d55581a1112549a69507875008e04710fb66ff20742cdda7560df2107cdc04baade7a936fe067",
+          "binary_sha512": "09c37482b5e040af058cffd702fd391ae93d4b1713a2d6043250f65804688ab46219bec86b5d230dd1638088d89e66609bf012588946a03ed6683772730e39e8"
         },
         "darwin_arm64": {
           "url": "https://github.com/bonjoski/argus/releases/download/v0.11.0/argus_0.11.0_darwin_arm64.tar.gz",
-          "sha256": "accb0a4051c22267b1836b2a1120ca91c4941a08bae0636637f6405a6a16fcba"
+          "sha512": "12ab9e8bfdff3f340cc5378815d8bf56a8358d3501588f220c8c2b2011add7f8dfc0ad1829a08a0c4daaaa6049299435611d05e6a3e6105d6905adb7d1949be4",
+          "binary_sha512": "1f7efaa562e5d0eea4de62ebb09524aacdd245ca63744130b14f7545180667cf7a0c1650891170e48a58078ad46bc46cc1f3fc5c5534c1e8921e03f3b336f417"
         }
       }
     },
@@ -22,11 +24,13 @@
       "platforms": {
         "linux_amd64": {
           "url": "https://github.com/bonjoski/soulcaster/releases/download/v0.4.0/soulcaster_v0.4.0_linux_amd64.tar.gz",
-          "sha256": "347bf15ce402312e1e536a9955d4d6ae65846f6816a4a7a17e9dc888b4424b69"
+          "sha512": "e7e1271f1f62f893c1582f118e3ff5fccaf2b5a6d909898be92328186eb54b8eee9755b15c3e968b49609c8773b997b4eeae5bfac3c3f9a320beb7d723e33302",
+          "binary_sha512": "8d51cef242161b8a05335c71a53d21bb10e263e9f0398f2a98ee6a5bcf9fff21852fb9e49b38df65b7e978f978a958b26305fc817d94f6bf3ff4383f4dc68ce9"
         },
         "darwin_arm64": {
           "url": "https://github.com/bonjoski/soulcaster/releases/download/v0.4.0/soulcaster_v0.4.0_darwin_arm64.tar.gz",
-          "sha256": "94c8eca61e3978b8f4911e35d8f1f7691b70c03035464ff217a88d262edfc3cf"
+          "sha512": "8658f36aa92d34a1fd2339db15f0c1843504e57b8017d2cd0addf1fcdf6759f60d55d2fa26d50bc7b129ea3277b954bc919017fea115398d40c6157aae34ad31",
+          "binary_sha512": "ba8850e4ad379f95f2e0ad6070ca7c59848ad62527fb15f2c7596d5618ac27ea4fcfdf0a1d37f040191f536a921b427a87c03e681146d3e93185642b5ebaa0ab"
         }
       }
     },
@@ -36,11 +40,13 @@
       "platforms": {
         "linux_amd64": {
           "url": "https://github.com/bonjoski/bomhound/releases/download/v0.3.0/bomhound_Linux_x86_64.tar.gz",
-          "sha256": "9bc751a46afc21ee2167d6bd6c9d56864d090c063ab801a15efd38c2583476b9"
+          "sha512": "e5a08527f4aa873baf991f94f2b16d5577911e4794cdc952a6f29fc3878e0d6a8536f04e2405916458f165b6924ed0254ae4189f9590d1f30c78ad08e16797d8",
+          "binary_sha512": "e5d3f560613da3150f9f8d9fc7821bf3eb3c59a13b62b1db2496558ed49b8cc875d5298f017199ee0de2271b1639f74b0758f81c6835a8ade97578da05aebf6d"
         },
         "darwin_arm64": {
           "url": "https://github.com/bonjoski/bomhound/releases/download/v0.3.0/bomhound_Darwin_arm64.tar.gz",
-          "sha256": "69f01bd00080430517c790b26c0a0ead70d5f7587af4415ffeba7836ca7ba866"
+          "sha512": "210170f9d94274c98ccb3677df4f161fd047de4ee056c38f4b1e9ae3dcae9feda8b2045367a115dc5774a327c5c598a977d4f65958f17913f301c12ea489f872",
+          "binary_sha512": "d859f58bacd1a951e54ff10e7e7b167091dbcf60166e5994066b8833e1f2ca3433a29be9ce0435dee2f29b101637f4e57c0c40f804084cb0365e6a903f686574"
         }
       }
     },
@@ -50,11 +56,13 @@
       "platforms": {
         "linux_amd64": {
           "url": "https://github.com/bonjoski/aegisbox/releases/download/v0.8.0/aegisbox_0.8.0_linux_amd64.tar.gz",
-          "sha256": "c9705b66ea5deb24a9f01c57386d9b0338e595776ab4c0b85d4a8ccdcb91b847"
+          "sha512": "52273a9b4f0d31dba012bf941e26fd60b53baaef4115798083e6fec7f1efd125ce72f1f4ad02632471d223edfde28f105051b1a6eeac1085b4777ff34e7abad1",
+          "binary_sha512": "3e246e6fc783c92856b54d883f7527379781692e8132c50c0d3eb91914171e2613959e8558d73ef6677991785998c511f0f007c63d87cdb0bb1491414c82cad4"
         },
         "darwin_arm64": {
           "url": "https://github.com/bonjoski/aegisbox/releases/download/v0.8.0/aegisbox_0.8.0_darwin_arm64.tar.gz",
-          "sha256": "10712247ae82f9dbcebc7fce1b45d04c7192f3d1eab31abc0c389198cb1dfb6d"
+          "sha512": "03744eeb71eb1d99b4318b5849a0123ca697e1aa28487b61135f3b1d417af0fea4ed35f9dd0a5c8bcbdd34b3d853b3fbb068dbebbf50a6186dbfaca236c7c6b2",
+          "binary_sha512": "bd16a845b52c40444c111530b0c1e5be9edeac85b6148a8f732de577a6df99807944bc8707a7672bfc7ed10ac1e66b14bcdc5cc526699241da85077de9740463"
         }
       }
     },
@@ -64,11 +72,13 @@
       "platforms": {
         "linux_amd64": {
           "url": "https://github.com/bonjoski/airlock/releases/download/v0.12.0/airlock_linux_amd64.tar.gz",
-          "sha256": "0a8ecc98a0b26e0f0d529f10d23c8e3b2b0052dbde3c2ac7f53a37d2d3d8ac33"
+          "sha512": "e6521e234337f006929e1469b96c123352198a4ee0f181cd2e69ba8f2e7bd37e42c6e3b8192f15f112700e67102bec70d1c508e6afafcc46ff0ed578a62060a7",
+          "binary_sha512": "c98dc6b9f691598443d5a9853fedd1633c37ce1b943bbb5dc03afdab3b497f5c5d36f64c8dc77b9db99e482bb4ae262e0b7d84face7976309d8534aad7d82737"
         },
         "darwin_arm64": {
           "url": "https://github.com/bonjoski/airlock/releases/download/v0.12.0/airlock_darwin_arm64.tar.gz",
-          "sha256": "93ab261bdb6e0760da1497a72a33ac40c0297ecf4791c177ae3ab55323ef139a"
+          "sha512": "bb08cc966e41154b1ef0c9bd10bc364bd50ab9e59ae0d23b56565890005c2d0ad3471012af86b69d6af3829ee7c8dc338338bcd04afbe6755027850e34e8df0f",
+          "binary_sha512": "5f67eb7b4493d34815e8b826ffd708f1821ea20e10a58679c9e40a1731df50aed85041415f880afce1b23e2e11b3f2bbba5329bd20d8c84fbe5daafe8178aad0"
         }
       }
     }

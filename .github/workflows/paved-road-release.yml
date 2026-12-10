@@ -1,7 +1,7 @@
 name: Paved-Road Receipt-Based Release
 
 # Reusable open-source Stage 4B receipt-based release workflow.
-# Installs SHA-256-pinned soulcaster & bomhound binaries (fail-closed; zero silent skips),
+# Installs SHA-512-pinned soulcaster & bomhound binaries (fail-closed; zero silent skips),
 # emits SLSA v1.0 / in-toto provenance via soulcaster, generates & enriches CycloneDX SBOMs
 # with legal copyright attribution via bomhound, signs via Sigstore cosign, and optionally
 # publishes a GitHub Release when triggered on a v* tag.
@@ -90,7 +90,7 @@ jobs:
         with:
           go-version: ${{ inputs.go_version }}
 
-      - name: Install SHA-256-verified soulcaster & bomhound (fail-closed)
+      - name: Install SHA-512-verified soulcaster & bomhound (fail-closed)
         run: |
           set -euo pipefail
           python3 .paved-road-kit/scripts/install_bonjoski_tool.py \

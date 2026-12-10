@@ -26,8 +26,8 @@ flowchart LR
 
 Traditional security pipelines dump hundreds of unverified legacy warnings on every PR. The Paved-Road PR Gate runs **only on the PR diff** and **only surfaces proven findings**:
 
-1. **`argus vet --diff --json`**: Intercepts newly added slopsquatted or typosquatted packages.
-2. **`soulcaster verify-patch -base origin/main --json`**: Differential AST security check strictly on modified lines.
+1. **`argus vet --lockfile <path> --json`**: Intercepts newly added slopsquatted or typosquatted packages across modified lockfiles.
+2. **`soulcaster verify-patch -patch .paved-road/pr.patch -json`**: Differential AST security check strictly on modified lines.
 3. **`aegisbox test --ai-safety --allow-degraded-local --json`** *(optional)*: Runs deterministic abuse-case probes against a strictly loopback (`127.0.0.1`) local endpoint.
 4. **Zero-Noise Fix-Forward Formatter ([`scripts/format_fixforward_pr.py`](../scripts/format_fixforward_pr.py))**:
    - Drops any finding where `proven != true`.
@@ -122,6 +122,6 @@ python3 scripts/format_fixforward_pr.py --aegisbox report.json --max-items 5
 ## Fail-Closed SHA-Pinned Tool Bootstrapping (`RFC-2026-11-22-50`)
 
 Both reusable workflows (`paved-road-pr.yml` and `paved-road-release.yml`) now install verified release binaries via `scripts/install_bonjoski_tool.py` + `scripts/pinned-tools.json` (`argus v0.11.0`, `soulcaster v0.4.0`, `bomhound v0.3.0`, `aegisbox v0.8.0`, `airlock v0.12.0`):
-* Verifies exact 64-hex SHA-256 digests BEFORE extraction (zero unverified `curl | sh`).
+* Verifies exact 128-hex archive `sha512` BEFORE extraction AND exact 128-hex `binary_sha512` before atomic install and on every cache hit (zero unverified `curl | sh`, zero untrusted cache markers).
 * Rejects tar-slip (`..`), absolute paths, and symlink/hardlink archive members.
 * Fails closed instead of silently skipping when an enabled tool is missing.

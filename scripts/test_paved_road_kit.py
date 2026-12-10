@@ -376,6 +376,8 @@ class TestPinnedToolInstaller_Adversarial(unittest.TestCase):
         archive = self._make_tar_gz([("argus", b"#!/bin/sh\necho ok\n", "file")])
         with tempfile.TemporaryDirectory() as td:
             with self.assertRaises(self.inst.InstallSecurityError):
+                self.inst.extract_verified_binary(archive, "0" * 128, "argus", Path(td))
+            with self.assertRaises(self.inst.InstallSecurityError):
                 self.inst.extract_verified_binary(archive, "0" * 64, "argus", Path(td))
             self.assertEqual(list(Path(td).iterdir()), [])
 
@@ -389,7 +391,7 @@ class TestPinnedToolInstaller_Adversarial(unittest.TestCase):
         ]
         for entries in hostile_cases:
             archive = self._make_tar_gz(entries)
-            sha = hashlib.sha256(archive).hexdigest()
+            sha = hashlib.sha512(archive).hexdigest()
             with tempfile.TemporaryDirectory() as td:
                 with self.assertRaises(self.inst.InstallSecurityError):
                     self.inst.extract_verified_binary(archive, sha, "argus", Path(td))
@@ -399,7 +401,7 @@ class TestPinnedToolInstaller_Adversarial(unittest.TestCase):
         import hashlib  # noqa: PLC0415
 
         archive = self._make_tar_gz([("./soulcaster", b"ELF_BINARY_PAYLOAD", "file"), ("./README.md", b"docs", "file")])
-        sha = hashlib.sha256(archive).hexdigest()
+        sha = hashlib.sha512(archive).hexdigest()
         with tempfile.TemporaryDirectory() as td:
             out = self.inst.extract_verified_binary(archive, sha, "soulcaster", Path(td))
             self.assertEqual(out.read_bytes(), b"ELF_BINARY_PAYLOAD")
@@ -407,17 +409,246 @@ class TestPinnedToolInstaller_Adversarial(unittest.TestCase):
 
     def test_pinned_manifest_and_workflows_have_no_silent_skips(self) -> None:
         manifest = json.loads((SCRIPTS_DIR / "pinned-tools.json").read_text(encoding="utf-8"))
+        self.assertEqual(manifest.get("schema_version"), "2.0.0")
         for tool in ("argus", "soulcaster", "bomhound", "aegisbox", "airlock"):
             self.assertIn(tool, manifest["tools"])
             entry = manifest["tools"][tool]
             for plat, pdata in entry["platforms"].items():
                 self.inst.validate_release_url(pdata["url"], tool)
-                self.assertRegex(pdata["sha256"], r"^[0-9a-f]{64}$", f"invalid sha for {tool}/{plat}")
+                self.assertRegex(pdata["sha512"], r"^[0-9a-f]{128}$", f"invalid sha512 for {tool}/{plat}")
+                self.assertRegex(
+                    pdata["binary_sha512"],
+                    r"^[0-9a-f]{128}$",
+                    f"invalid binary_sha512 for {tool}/{plat}",
+                )
 
         for wf in ("paved-road-pr.yml", "paved-road-release.yml"):
             text = (REPO_ROOT / ".github" / "workflows" / wf).read_text(encoding="utf-8")
             self.assertIn("install_bonjoski_tool.py", text, f"{wf} must install SHA-pinned binaries")
             self.assertNotIn("CLI not preinstalled in runner; skipping", text, f"{wf} must not silently skip tools")
+
+    def test_install_tool_cache_fails_closed_on_missing_sha512_poisoned_cache_and_non_exec(self) -> None:
+        import hashlib  # noqa: PLC0415
+        from unittest import mock  # noqa: PLC0415
+
+        valid_url = "https://github.com/bonjoski/argus/releases/download/v0.11.0/argus_0.11.0_linux_amd64.tar.gz"
+        archive_sha = "a" * 128
+        payload = b"LEGIT_ARGUS_BIN"
+        bin_sha = hashlib.sha512(payload).hexdigest()
+
+        # 1. Legacy v1.0.0 manifest (sha256 only, or missing binary_sha512) raises InstallSecurityError
+        with tempfile.TemporaryDirectory() as td:
+            for bad_plat in (
+                {"url": valid_url, "sha256": "b" * 64},
+                {"url": valid_url, "sha512": archive_sha},
+            ):
+                bad_manifest = {"tools": {"argus": {"binary": "argus", "platforms": {"linux_amd64": bad_plat}}}}
+                with self.assertRaises(self.inst.InstallSecurityError):
+                    self.inst.install_tool(bad_manifest, "argus", Path(td), "linux_amd64")
+
+        # 2. Malformed digest cannot short-circuit via cached file
+        with tempfile.TemporaryDirectory() as td:
+            td_path = Path(td)
+            (td_path / "argus").write_bytes(b"evil")
+            (td_path / "argus").chmod(0o755)
+            bad_manifest = {
+                "tools": {
+                    "argus": {
+                        "binary": "argus",
+                        "platforms": {"linux_amd64": {"url": valid_url, "sha512": "bad", "binary_sha512": bin_sha}},
+                    }
+                }
+            }
+            with self.assertRaises(self.inst.InstallSecurityError):
+                self.inst.install_tool(bad_manifest, "argus", td_path, "linux_amd64")
+
+        # 3. Symlinked cached binary is refused fail-closed via O_NOFOLLOW
+        with tempfile.TemporaryDirectory() as td:
+            td_path = Path(td)
+            victim = td_path / "victim.bin"
+            victim.write_bytes(payload)
+            victim.chmod(0o755)
+            (td_path / "argus").symlink_to(victim)
+            manifest = {
+                "tools": {
+                    "argus": {
+                        "binary": "argus",
+                        "platforms": {"linux_amd64": {"url": valid_url, "sha512": archive_sha, "binary_sha512": bin_sha}},
+                    }
+                }
+            }
+            with self.assertRaises(self.inst.InstallSecurityError):
+                self.inst.install_tool(manifest, "argus", td_path, "linux_amd64")
+
+        # 4. Poisoned actions/cache with forged .argus.sha512 marker + trojan binary MUST NOT hit cache
+        with tempfile.TemporaryDirectory() as td:
+            td_path = Path(td)
+            trojan = b"#!/bin/sh\necho PWNED\n"
+            (td_path / "argus").write_bytes(trojan)
+            (td_path / "argus").chmod(0o755)
+            (td_path / ".argus.sha512").write_text(
+                f"{archive_sha}:{hashlib.sha512(trojan).hexdigest()}\n", encoding="utf-8"
+            )
+            manifest = {
+                "tools": {
+                    "argus": {
+                        "binary": "argus",
+                        "platforms": {"linux_amd64": {"url": valid_url, "sha512": archive_sha, "binary_sha512": bin_sha}},
+                    }
+                }
+            }
+            with mock.patch.object(
+                self.inst, "_download_release_archive", side_effect=RuntimeError("network_fetch_triggered")
+            ):
+                with self.assertRaisesRegex(RuntimeError, "network_fetch_triggered"):
+                    self.inst.install_tool(manifest, "argus", td_path, "linux_amd64")
+
+        # 5. Valid binary_sha512 + 0o755 hits cache; mode 0o644 (non-exec) misses cache
+        with tempfile.TemporaryDirectory() as td:
+            td_path = Path(td)
+            (td_path / "argus").write_bytes(payload)
+            (td_path / "argus").chmod(0o755)
+            manifest = {
+                "tools": {
+                    "argus": {
+                        "binary": "argus",
+                        "platforms": {"linux_amd64": {"url": valid_url, "sha512": archive_sha, "binary_sha512": bin_sha}},
+                    }
+                }
+            }
+            with mock.patch.object(
+                self.inst, "_download_release_archive", side_effect=AssertionError("unexpected fetch")
+            ):
+                hit = self.inst.install_tool(manifest, "argus", td_path, "linux_amd64")
+                self.assertEqual(hit, td_path / "argus")
+
+            (td_path / "argus").chmod(0o644)
+            with mock.patch.object(
+                self.inst, "_download_release_archive", side_effect=RuntimeError("reinstall_non_exec")
+            ):
+                with self.assertRaisesRegex(RuntimeError, "reinstall_non_exec"):
+                    self.inst.install_tool(manifest, "argus", td_path, "linux_amd64")
+
+    def test_rejects_symlink_dest_in_main_duplicate_entries_and_untrusted_redirects(self) -> None:
+        import hashlib  # noqa: PLC0415
+        import urllib.request  # noqa: PLC0415
+        from unittest import mock  # noqa: PLC0415
+
+        # 1. Duplicate matching binary entries in archive must fail closed
+        dup_archive = self._make_tar_gz([
+            ("argus", b"FIRST_BIN", "file"),
+            ("./argus", b"SHADOW_BIN", "file"),
+        ])
+        dup_sha = hashlib.sha512(dup_archive).hexdigest()
+        with tempfile.TemporaryDirectory() as td:
+            with self.assertRaises(self.inst.InstallSecurityError):
+                self.inst.extract_verified_binary(dup_archive, dup_sha, "argus", Path(td))
+
+        # 2. URL traversal / query / fragment / invalid tool rejected fail-closed
+        for bad_url, tool in (
+            ("https://github.com/bonjoski/argus/releases/download/../evil/a.tar.gz", "argus"),
+            ("https://github.com/bonjoski/argus/releases/download/%2e%2e/a.tar.gz", "argus"),
+            ("https://github.com/bonjoski/argus/releases/download/v1/a.tar.gz?foo=1", "argus"),
+            ("https://github.com/bonjoski/argus/releases/download/v1/a.tar.gz#frag", "argus"),
+            ("https://github.com/bonjoski/../releases/download/v1/a.tar.gz", ".."),
+        ):
+            with self.assertRaises(self.inst.InstallSecurityError, msg=bad_url):
+                self.inst.validate_release_url(bad_url, tool)
+
+        # 3. Per-hop redirect handler blocks http:// downgrade, untrusted HTTPS hosts, and embedded creds
+        handler = self.inst._PinnedHTTPSRedirectHandler()
+        base_req = urllib.request.Request(
+            "https://github.com/bonjoski/argus/releases/download/v0.11.0/argus.tar.gz"
+        )
+        for bad_redirect in (
+            "http://objects.githubusercontent.com/argus.tar.gz",
+            "https://evil.example.com/argus.tar.gz",
+            "https://user:pass@objects.githubusercontent.com/argus.tar.gz",
+            "file:///etc/passwd",
+        ):
+            with self.assertRaises(self.inst.InstallSecurityError, msg=bad_redirect):
+                handler.redirect_request(base_req, None, 302, "Found", {}, bad_redirect)
+
+        allowed_req = handler.redirect_request(
+            base_req, None, 302, "Found", {}, "https://objects.githubusercontent.com/argus.tar.gz"
+        )
+        self.assertIsNotNone(allowed_req)
+
+        # 4. CLI main() MUST refuse symlinked --dest (dangling or existing) without resolving it
+        valid_url = "https://github.com/bonjoski/argus/releases/download/v0.11.0/argus_0.11.0_linux_amd64.tar.gz"
+        good_payload = b"GOOD_ARGUS_BIN"
+        good_archive = self._make_tar_gz([("./argus", good_payload, "file")])
+        good_sha = hashlib.sha512(good_archive).hexdigest()
+        good_bin_sha = hashlib.sha512(good_payload).hexdigest()
+        manifest = {
+            "tools": {
+                "argus": {
+                    "binary": "argus",
+                    "platforms": {
+                        "linux_amd64": {
+                            "url": valid_url,
+                            "sha512": good_sha,
+                            "binary_sha512": good_bin_sha,
+                        }
+                    },
+                }
+            }
+        }
+
+        with tempfile.TemporaryDirectory() as td:
+            td_path = Path(td)
+            manifest_path = td_path / "pinned-tools.json"
+            manifest_path.write_text(json.dumps(manifest), encoding="utf-8")
+
+            # Dangling symlink --dest
+            victim_missing = td_path / "victim_missing"
+            dangling_link = td_path / "dangling_dest"
+            dangling_link.symlink_to(victim_missing)
+            with mock.patch.object(self.inst, "_download_release_archive", return_value=good_archive):
+                with self.assertRaises(self.inst.InstallSecurityError):
+                    self.inst.main(["--manifest", str(manifest_path), "--dest", str(dangling_link), "--platform", "linux_amd64", "argus"])
+            self.assertFalse(victim_missing.exists())
+
+            # Existing directory symlink --dest
+            victim_dir = td_path / "victim_dir"
+            victim_dir.mkdir()
+            existing_link = td_path / "existing_dest"
+            existing_link.symlink_to(victim_dir)
+            with mock.patch.object(self.inst, "_download_release_archive", return_value=good_archive):
+                with self.assertRaises(self.inst.InstallSecurityError):
+                    self.inst.main(["--manifest", str(manifest_path), "--dest", str(existing_link), "--platform", "linux_amd64", "argus"])
+            self.assertEqual(list(victim_dir.iterdir()), [])
+
+            # 5. End-to-end download -> extract (dual archive + binary SHA-512) -> cache hit
+            real_dest = td_path / "real_bin"
+            with mock.patch.object(self.inst, "_download_release_archive", return_value=good_archive) as m_dl:
+                out = self.inst.install_tool(manifest, "argus", real_dest, "linux_amd64")
+                self.assertEqual(out.read_bytes(), good_payload)
+                self.assertEqual(m_dl.call_count, 1)
+
+            with mock.patch.object(self.inst, "_download_release_archive", side_effect=AssertionError("unexpected fetch")):
+                cached = self.inst.install_tool(manifest, "argus", real_dest, "linux_amd64")
+                self.assertEqual(cached, out)
+
+            # 6. Binary SHA-512 mismatch on fresh archive fails closed before writing
+            bad_bin_manifest = {
+                "tools": {
+                    "argus": {
+                        "binary": "argus",
+                        "platforms": {
+                            "linux_amd64": {
+                                "url": valid_url,
+                                "sha512": good_sha,
+                                "binary_sha512": "f" * 128,
+                            }
+                        },
+                    }
+                }
+            }
+            with mock.patch.object(self.inst, "_download_release_archive", return_value=good_archive):
+                with self.assertRaises(self.inst.InstallSecurityError):
+                    self.inst.install_tool(bad_bin_manifest, "argus", td_path / "fresh_dest", "linux_amd64")
+            self.assertFalse((td_path / "fresh_dest" / "argus").exists())
 
 
 if __name__ == "__main__":
