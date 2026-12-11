@@ -651,5 +651,44 @@ class TestPinnedToolInstaller_Adversarial(unittest.TestCase):
             self.assertFalse((td_path / "fresh_dest" / "argus").exists())
 
 
+class TestBOMReleaseWorkflowInvariants(unittest.TestCase):
+    def test_anchore_sbom_disables_auto_upload_and_uses_explicit_checksum_paths(self) -> None:
+        workflows = sorted((REPO_ROOT / ".github" / "workflows").glob("*.yml"))
+        found_anchore = 0
+        for wf in workflows:
+            text = wf.read_text(encoding="utf-8")
+            self.assertNotIn(
+                "dist/*.bom-checksums",
+                text,
+                f"{wf.name}: must use explicit checksum paths, not wildcard dist/*.bom-checksums",
+            )
+            self.assertNotIn(
+                "dist/*.sbom-checksums",
+                text,
+                f"{wf.name}: must use explicit checksum paths, not wildcard dist/*.sbom-checksums",
+            )
+            if "anchore/sbom-action@" in text:
+                found_anchore += 1
+                self.assertIn(
+                    "upload-artifact: false",
+                    text,
+                    f"{wf.name}: anchore/sbom-action must set upload-artifact: false",
+                )
+                self.assertIn(
+                    "upload-release-assets: false",
+                    text,
+                    f"{wf.name}: anchore/sbom-action must set upload-release-assets: false",
+                )
+        self.assertGreaterEqual(found_anchore, 3)
+
+    def test_bom_artifact_workflow_is_strictly_read_only(self) -> None:
+        wf = REPO_ROOT / ".github" / "workflows" / "bom-artifact.yml"
+        text = wf.read_text(encoding="utf-8")
+        self.assertNotIn("contents: write", text)
+        self.assertNotIn("id-token: write", text)
+        self.assertNotIn("attestations: write", text)
+        self.assertIn("contents: read", text)
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -1,0 +1,29 @@
+name: CycloneDX SBOM Release
+
+# Starter workflow template calling the reusable composable SBOM workflow in
+# bonjoski/.github. Generates bomhound-enriched CycloneDX SBOM, dual
+# SHA-512/SHA-256 checksums, Sigstore Cosign bundles, and GitHub Artifact
+# Attestations.
+
+permissions:
+  contents: read
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+
+jobs:
+  bom-release:
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+    uses: bonjoski/.github/.github/workflows/bom-release.yml@main
+    with:
+      repo_slug: "my-tool"
+      verify_git_signature: true
+      enable_cosign: true
+      enable_github_attestation: true
+      publish_github_release: true

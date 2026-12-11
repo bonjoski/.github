@@ -19,34 +19,34 @@
       }
     },
     "soulcaster": {
-      "version": "v0.4.0",
+      "version": "v0.4.2",
       "binary": "soulcaster",
       "platforms": {
         "linux_amd64": {
-          "url": "https://github.com/bonjoski/soulcaster/releases/download/v0.4.0/soulcaster_v0.4.0_linux_amd64.tar.gz",
-          "sha512": "e7e1271f1f62f893c1582f118e3ff5fccaf2b5a6d909898be92328186eb54b8eee9755b15c3e968b49609c8773b997b4eeae5bfac3c3f9a320beb7d723e33302",
-          "binary_sha512": "8d51cef242161b8a05335c71a53d21bb10e263e9f0398f2a98ee6a5bcf9fff21852fb9e49b38df65b7e978f978a958b26305fc817d94f6bf3ff4383f4dc68ce9"
+          "url": "https://github.com/bonjoski/soulcaster/releases/download/v0.4.2/soulcaster_v0.4.2_linux_amd64.tar.gz",
+          "sha512": "810ca12609460a77f271b4cee73d6664695602654db479d5db14fba9c1a99d9a6c2ff7ffa0dad5b4b9e0ec902ad1d38381e8c18afb5ffdd7dccbe0c307c154ba",
+          "binary_sha512": "76797210bc06cfd8fc6518c76052ce4d14c301506c5c8d11e9f65cb560926df6025bdab6d23a0f5ea023074943c5bfb6a9e0d8b842a25ec2be49c5e75310cfe7"
         },
         "darwin_arm64": {
-          "url": "https://github.com/bonjoski/soulcaster/releases/download/v0.4.0/soulcaster_v0.4.0_darwin_arm64.tar.gz",
-          "sha512": "8658f36aa92d34a1fd2339db15f0c1843504e57b8017d2cd0addf1fcdf6759f60d55d2fa26d50bc7b129ea3277b954bc919017fea115398d40c6157aae34ad31",
-          "binary_sha512": "ba8850e4ad379f95f2e0ad6070ca7c59848ad62527fb15f2c7596d5618ac27ea4fcfdf0a1d37f040191f536a921b427a87c03e681146d3e93185642b5ebaa0ab"
+          "url": "https://github.com/bonjoski/soulcaster/releases/download/v0.4.2/soulcaster_v0.4.2_darwin_arm64.tar.gz",
+          "sha512": "d513520942f469487a6a319faf56290e0243856aa8c62adc21c2b5e3c7ec051cb1756f736ce15114d485431c0fe044bee19b7cddfe8ac724c1fe1213e34d581d",
+          "binary_sha512": "962b98bfc25e93b703f7e2126c52211e9b89bed57b9560d5a559815efc3d78fc6a74c82107f7a48721097062f9095994361fa3d5dbd3e1bd61ccdacaca159456"
         }
       }
     },
     "bomhound": {
-      "version": "v0.3.0",
+      "version": "v0.3.2",
       "binary": "bomhound",
       "platforms": {
         "linux_amd64": {
-          "url": "https://github.com/bonjoski/bomhound/releases/download/v0.3.0/bomhound_Linux_x86_64.tar.gz",
-          "sha512": "e5a08527f4aa873baf991f94f2b16d5577911e4794cdc952a6f29fc3878e0d6a8536f04e2405916458f165b6924ed0254ae4189f9590d1f30c78ad08e16797d8",
-          "binary_sha512": "e5d3f560613da3150f9f8d9fc7821bf3eb3c59a13b62b1db2496558ed49b8cc875d5298f017199ee0de2271b1639f74b0758f81c6835a8ade97578da05aebf6d"
+          "url": "https://github.com/bonjoski/bomhound/releases/download/v0.3.2/bomhound_Linux_x86_64.tar.gz",
+          "sha512": "140cc6e78e2fcc5e3c67de28b0cba37b7a737564d350ce6239f715f98013d3b719c6b8d667bf99dd363df619baae2f997a4992e0ff7b5b846e69566e29d39b47",
+          "binary_sha512": "00073e2b49e9565f1400b91bb6c588af18fe6f4ffde4de5921a7b4e873eec328d6b3253351b946a9f7e637d1cea4f160e63116008b189291c5eea83676b17ab0"
         },
         "darwin_arm64": {
-          "url": "https://github.com/bonjoski/bomhound/releases/download/v0.3.0/bomhound_Darwin_arm64.tar.gz",
-          "sha512": "210170f9d94274c98ccb3677df4f161fd047de4ee056c38f4b1e9ae3dcae9feda8b2045367a115dc5774a327c5c598a977d4f65958f17913f301c12ea489f872",
-          "binary_sha512": "d859f58bacd1a951e54ff10e7e7b167091dbcf60166e5994066b8833e1f2ca3433a29be9ce0435dee2f29b101637f4e57c0c40f804084cb0365e6a903f686574"
+          "url": "https://github.com/bonjoski/bomhound/releases/download/v0.3.2/bomhound_Darwin_arm64.tar.gz",
+          "sha512": "105b665427ff0d7ed2b776af46ff6f0b648b76aadfc6495434c406f54a25d23924d4a37f27d33a380bbbbc9cf5908544932978ebc5e4ca4db41e0d4d6d75719b",
+          "binary_sha512": "763c176e6a2eb32a4293d04f89e463fb02e503176c769db0902fb0fe325c09a96fc817dac9334fc147557e140801cbb7cf418ebabfd7c1212c547267100160f1"
         }
       }
     },
