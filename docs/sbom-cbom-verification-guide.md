@@ -5,7 +5,7 @@ Every `@bonjoski` open-source software release ships cryptographically signed, s
 | Release Asset | Contents | Signing & Verification |
 | :--- | :--- | :--- |
 | `<repo>.sbom.cdx.json` | Software Bill of Materials (dependencies + unabridged Apache-2.0 §4c / 17 U.S.C. § 1202 legal copyrights via `anchore/sbom-action` + `bomhound`) | Keyless Sigstore Cosign OIDC (`.cosign.bundle`) + GitHub Artifact Attestation (`actions/attest`) + `<repo>.sbom-checksums.sha512.txt` / `.sha256.txt` |
-| `<repo>.cbom.cdx.json` | Cryptographic Bill of Materials (`cryptoProperties` algorithms, primitives, curves, protocols, and OIDs) | Detached OpenPGP signature (`.asc`) with canonical release key `7BB5B44244E586B0` (see [`SECURITY.md`](../SECURITY.md)) + `<repo>.cbom-checksums.sha512.txt` / `.sha256.txt` (+ `.asc`) |
+| `<repo>.cbom.cdx.json` | Cryptographic Bill of Materials (`cryptoProperties` algorithms, primitives, curves, protocols, and OIDs) | Detached OpenPGP signature (`.asc`) with dedicated Ed25519 CBOM key `8E06187489DFE006` (`11B35E660FE8B2A7822A9AEA8E06187489DFE006`, see [`SECURITY.md`](../SECURITY.md) and [`keys/bonjoski-cbom-signing.asc`](../keys/bonjoski-cbom-signing.asc)) + `<repo>.cbom-checksums.sha512.txt` / `.sha256.txt` (+ `.asc`) |
 
 ---
 
@@ -40,7 +40,8 @@ gh attestation verify "${REPO}.sbom-checksums.sha512.txt" \
   --signer-repo "bonjoski/.github" \
   --predicate-type https://cyclonedx.org/bom
 
-# 2. Verify CBOM dual checksums & OpenPGP signature against Bonjo's canonical key (7BB5B44244E586B0)
+# 2. Import dedicated CBOM signing key (11B35E660FE8B2A7822A9AEA8E06187489DFE006) & verify CBOM signatures/checksums
+curl -fsSL https://raw.githubusercontent.com/bonjoski/.github/main/keys/bonjoski-cbom-signing.asc | gpg --import
 gpg --verify "${REPO}.cbom.cdx.json.asc" "${REPO}.cbom.cdx.json"
 gpg --verify "${REPO}.cbom-checksums.sha512.txt.asc" "${REPO}.cbom-checksums.sha512.txt"
 shasum -a 512 -c "${REPO}.cbom-checksums.sha512.txt"
