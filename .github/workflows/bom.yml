@@ -1,0 +1,19 @@
+name: CycloneDX SBOM Artifact
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  sbom-artifact:
+    permissions:
+      contents: read
+    uses: bonjoski/.github/.github/workflows/bom-artifact.yml@221990f7fede186eea2d1a017372e8cd476cf1eb
+    with:
+      repo_slug: dotgithub
+      kit_ref: "221990f7fede186eea2d1a017372e8cd476cf1eb"
+      artifact_retention_days: 90
