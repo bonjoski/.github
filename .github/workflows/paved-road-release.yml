@@ -3,16 +3,19 @@ name: Paved-Road Receipt-Based Release
 # Reusable open-source Stage 4B receipt-based release workflow.
 # Installs SHA-512-pinned soulcaster & bomhound binaries (fail-closed; zero silent skips),
 # emits SLSA v1.0 / in-toto provenance via soulcaster, generates & enriches CycloneDX SBOMs
-# with legal copyright attribution via bomhound, signs via Sigstore cosign, and optionally
-# publishes a GitHub Release when triggered on a v* tag.
+# with legal copyright attribution via bomhound, validates SBOMs fail-closed, signs via
+# Sigstore cosign, and optionally publishes a GitHub Release when triggered on a v* tag.
+#
+# Callers MUST grant job permissions:
+#   contents: write
+#   id-token: write
+#   attestations: write
 #
 # Safe Harbor Scope: Single-repository open-source release template using
 # standard OSS tools (SLSA, CycloneDX, Sigstore Cosign). Zero SaaS control plane.
 
 permissions:
-  contents: write
-  id-token: write
-  attestations: write
+  contents: read
 
 on:
   workflow_call:
@@ -37,23 +40,33 @@ on:
         required: false
         type: string
         default: "dist/sbom.cdx.json"
+      kit_ref:
+        description: "Optional 40-char commit SHA pinning bonjoski/.github helper scripts"
+        required: false
+        type: string
+        default: ""
       go_version:
         description: "Go toolchain version for build"
         required: false
         type: string
         default: "1.27"
       verify_git_signature:
-        description: "Fail closed if the release commit lacks a cryptographic Git signature"
+        description: "Fail closed if the release commit lacks a GitHub-verified cryptographic signature"
         required: false
         type: boolean
         default: true
       enable_cosign:
-        description: "Install and run standard open-source Sigstore cosign keyless signing/verification"
+        description: "Install and run standard open-source Sigstore cosign keyless signing/verification (public repos only)"
+        required: false
+        type: boolean
+        default: true
+      enable_github_attestation:
+        description: "Emit GitHub Artifact Attestations (build provenance + SBOM; public repos only)"
         required: false
         type: boolean
         default: true
       publish_github_release:
-        description: "Publish a GitHub Release with artifact, SHA256, SLSA receipt, CycloneDX SBOM, and cosign bundle"
+        description: "Publish a GitHub Release with artifact, SHA-512/256 checksums, SLSA receipt, SBOM, and cosign bundles"
         required: false
         type: boolean
         default: false
@@ -78,12 +91,27 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: bonjoski/.github
+          ref: ${{ inputs.kit_ref || 'main' }}
           path: .paved-road-kit
           sparse-checkout: |
             scripts/install_bonjoski_tool.py
             scripts/pinned-tools.json
+            scripts/validate_bom_artifacts.py
           fetch-depth: 1
           persist-credentials: false
+
+      - name: Relocate pinned kit out of workspace and validate BOM inputs
+        env:
+          KIT_REF: ${{ inputs.kit_ref }}
+          REPO_NAME: ${{ github.event.repository.name }}
+        run: |
+          set -euo pipefail
+          KIT_DIR="${RUNNER_TEMP}/paved-road-kit"
+          rm -rf "$KIT_DIR"
+          mv .paved-road-kit "$KIT_DIR"
+          python3 "${KIT_DIR}/scripts/validate_bom_artifacts.py" validate-inputs \
+            --repo-slug "$REPO_NAME" \
+            --kit-ref "$KIT_REF"
 
       - name: Setup Go toolchain
         uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
@@ -93,22 +121,37 @@ jobs:
       - name: Install SHA-512-verified soulcaster & bomhound (fail-closed)
         run: |
           set -euo pipefail
-          python3 .paved-road-kit/scripts/install_bonjoski_tool.py \
-            --manifest .paved-road-kit/scripts/pinned-tools.json \
+          KIT_DIR="${RUNNER_TEMP}/paved-road-kit"
+          python3 "${KIT_DIR}/scripts/install_bonjoski_tool.py" \
+            --manifest "${KIT_DIR}/scripts/pinned-tools.json" \
             --dest "$HOME/.local/bin" \
             --github-path \
             soulcaster bomhound
 
-      - name: Verify release commit cryptographic signature
+      - name: Verify release commit cryptographic signature (fail-closed)
         if: ${{ inputs.verify_git_signature }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          COMMIT_SHA: ${{ github.sha }}
+          REPO_FULL: ${{ github.repository }}
         run: |
           set -euo pipefail
           sig_status="$(git log -1 --format='%G?')"
-          echo "Release HEAD commit signature status: $sig_status"
-          if [ "$sig_status" = "N" ]; then
-            echo "::error::Release commit is unsigned. Sign locally with 'git commit -S' or 'locksmith git-sign'."
+          echo "Release HEAD local git signature status: $sig_status"
+          case "$sig_status" in
+            G|U|E) ;;
+            *)
+              echo "::error::Release commit signature rejected (git %G?='${sig_status}'). Sign locally with 'git commit -S' or 'locksmith git-sign'."
+              exit 1
+              ;;
+          esac
+          verified="$(gh api "repos/${REPO_FULL}/commits/${COMMIT_SHA}" --jq '.commit.verification.verified')"
+          reason="$(gh api "repos/${REPO_FULL}/commits/${COMMIT_SHA}" --jq '.commit.verification.reason')"
+          if [ "$verified" != "true" ]; then
+            echo "::error::Release commit signature not verified by GitHub (reason=${reason})."
             exit 1
           fi
+          echo "✔ Verified GitHub cryptographic commit signature (${reason})"
 
       - name: Build artifact & emit soulcaster SLSA v1.0 provenance receipt
         env:
@@ -121,7 +164,8 @@ jobs:
           bash -euo pipefail -c "$BUILD_COMMAND"
           test -f "$ARTIFACT_PATH"
           sha256sum "$ARTIFACT_PATH" > "${ARTIFACT_PATH}.sha256"
-          cat "${ARTIFACT_PATH}.sha256"
+          sha512sum "$ARTIFACT_PATH" > "${ARTIFACT_PATH}.sha512"
+          cat "${ARTIFACT_PATH}.sha512"
           soulcaster --version
           soulcaster receipt --artifact "$ARTIFACT_PATH" --out "$PROVENANCE_PATH"
           test -s "$PROVENANCE_PATH"
@@ -133,11 +177,14 @@ jobs:
         run: |
           set -euo pipefail
           sha256sum -c "${ARTIFACT_PATH}.sha256"
+          sha512sum -c "${ARTIFACT_PATH}.sha512"
           python3 - "$PROVENANCE_PATH" "$ARTIFACT_PATH" <<'PY'
           import base64, hashlib, json, pathlib, sys
 
           prov_path, art_path = pathlib.Path(sys.argv[1]), pathlib.Path(sys.argv[2])
-          actual_sha256 = hashlib.sha256(art_path.read_bytes()).hexdigest()
+          raw_bytes = art_path.read_bytes()
+          actual_sha256 = hashlib.sha256(raw_bytes).hexdigest()
+          actual_sha512 = hashlib.sha512(raw_bytes).hexdigest()
           lines = [ln.strip() for ln in prov_path.read_text(encoding="utf-8").splitlines() if ln.strip()]
           if not lines:
               sys.exit(f"Empty provenance receipt: {prov_path}")
@@ -151,21 +198,28 @@ jobs:
               if "slsa.dev/provenance/v1" not in str(stmt.get("predicateType", "")):
                   sys.exit(f"Line {idx}: expected SLSA v1.0 predicateType")
               for subj in stmt.get("subject", []):
-                  if subj.get("digest", {}).get("sha256") == actual_sha256:
+                  dig = subj.get("digest", {})
+                  if dig.get("sha512") and dig.get("sha512") != actual_sha512:
+                      sys.exit(f"Provenance SHA-512 mismatch: expected {actual_sha512}")
+                  if dig.get("sha256") and dig.get("sha256") != actual_sha256:
+                      sys.exit(f"Provenance SHA-256 mismatch: expected {actual_sha256}")
+                  if dig.get("sha256") == actual_sha256 or dig.get("sha512") == actual_sha512:
                       matched_digest = True
 
           if not matched_digest:
               sys.exit(f"Provenance digest mismatch: expected sha256 {actual_sha256}")
-          print(f"✔ Verified soulcaster SLSA v1.0 provenance and exact SHA-256 digest ({actual_sha256})")
+          print(f"✔ Verified soulcaster SLSA v1.0 provenance and exact digest ({actual_sha256})")
           PY
 
-      - name: Generate base CycloneDX SBOM
-        uses: anchore/sbom-action@e22c389904149dbc22b58101806040fa8d37a610 # v0.24.0
+      - name: Generate base CycloneDX SBOM (local file only; no auto-upload)
+        uses: anchore/sbom-action@dfcb83b97731532d72be422cbc51ee64adb6fd56 # v0.24.4
         with:
           format: cyclonedx-json
           output-file: ${{ inputs.sbom_path }}
+          upload-artifact: false
+          upload-release-assets: false
 
-      - name: Enrich & verify CycloneDX SBOM legal attribution with bomhound
+      - name: Enrich CycloneDX SBOM legal attribution with bomhound
         env:
           SBOM_PATH: ${{ inputs.sbom_path }}
           GH_TOKEN: ${{ github.token }}
@@ -173,39 +227,80 @@ jobs:
           set -euo pipefail
           bomhound --version
           printf '%s\n' "$GH_TOKEN" | bomhound -token-stdin -in-place "$SBOM_PATH"
-          python3 - "$SBOM_PATH" <<'PY'
-          import json, sys
-          doc = json.load(open(sys.argv[1], "r", encoding="utf-8"))
-          if doc.get("bomFormat") != "CycloneDX" or not doc.get("specVersion"):
-              sys.exit("Invalid CycloneDX SBOM after bomhound enrichment")
-          print(f"✔ Verified bomhound-enriched CycloneDX {doc['specVersion']} SBOM ({len(doc.get('components', []))} components)")
-          PY
+
+      - name: Validate SBOM schema, quarantine secrets & emit dual checksums
+        id: bom_files
+        env:
+          SBOM_PATH: ${{ inputs.sbom_path }}
+          REPO_NAME: ${{ github.event.repository.name }}
+        run: |
+          set -euo pipefail
+          KIT_DIR="${RUNNER_TEMP}/paved-road-kit"
+          BOM_DIR="$(dirname "$SBOM_PATH")"
+          mkdir -p "$BOM_DIR"
+          CHK512="${BOM_DIR}/${REPO_NAME}.sbom-checksums.sha512.txt"
+          CHK256="${BOM_DIR}/${REPO_NAME}.sbom-checksums.sha256.txt"
+
+          python3 "${KIT_DIR}/scripts/validate_bom_artifacts.py" validate \
+            --sbom "$SBOM_PATH"
+          python3 "${KIT_DIR}/scripts/validate_bom_artifacts.py" checksums \
+            --sha512-out "$CHK512" \
+            --sha256-out "$CHK256" \
+            "$SBOM_PATH"
+
+          (cd "$BOM_DIR" && sha512sum -c "$(basename "$CHK512")" && sha256sum -c "$(basename "$CHK256")")
+          {
+            echo "chk512=${CHK512}"
+            echo "chk256=${CHK256}"
+          } >> "$GITHUB_OUTPUT"
 
       - name: Emit GitHub SLSA Build Provenance Attestation
+        if: ${{ inputs.enable_github_attestation }}
         uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
           subject-path: ${{ inputs.artifact_path }}
 
+      - name: Emit GitHub CycloneDX SBOM Attestation
+        if: ${{ inputs.enable_github_attestation }}
+        uses: actions/attest@59d89421af93a897026c735860bf21b6eb4f7b26 # v4.1.0
+        with:
+          subject-path: |
+            ${{ inputs.artifact_path }}
+            ${{ steps.bom_files.outputs.chk512 }}
+            ${{ steps.bom_files.outputs.chk256 }}
+          sbom-path: ${{ inputs.sbom_path }}
+
       - name: Install Sigstore cosign
         if: ${{ inputs.enable_cosign }}
-        uses: sigstore/cosign-installer@d7d6bc7722e3daa8354c50bcb52f4837da5e9b6a # v3.8.1
+        uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
 
-      - name: Sign and verify release artifact bundle with cosign
+      - name: Sign and verify release artifact and SBOM bundles with cosign
         if: ${{ inputs.enable_cosign }}
         env:
           ARTIFACT_PATH: ${{ inputs.artifact_path }}
+          SBOM_PATH: ${{ inputs.sbom_path }}
+          CHK512: ${{ steps.bom_files.outputs.chk512 }}
+          CHK256: ${{ steps.bom_files.outputs.chk256 }}
           CALLER_REPO: ${{ github.repository }}
         run: |
           set -euo pipefail
-          cosign sign-blob --yes \
-            --bundle "${ARTIFACT_PATH}.cosign.bundle" \
+          TARGETS=(
             "$ARTIFACT_PATH"
-          cosign verify-blob \
-            --bundle "${ARTIFACT_PATH}.cosign.bundle" \
-            --certificate-oidc-issuer "https://token.actions.githubusercontent.com" \
-            --certificate-identity-regexp "^https://github\.com/bonjoski/\.github/\.github/workflows/paved-road-release\.yml@" \
-            --certificate-github-workflow-repository "${CALLER_REPO}" \
-            "$ARTIFACT_PATH"
+            "$SBOM_PATH"
+            "$CHK512"
+            "$CHK256"
+          )
+          for f in "${TARGETS[@]}"; do
+            cosign sign-blob --yes \
+              --bundle "${f}.cosign.bundle" \
+              "$f"
+            cosign verify-blob \
+              --bundle "${f}.cosign.bundle" \
+              --certificate-oidc-issuer "https://token.actions.githubusercontent.com" \
+              --certificate-identity-regexp "^https://github\.com/bonjoski/\.github/\.github/workflows/paved-road-release\.yml@" \
+              --certificate-github-workflow-repository "${CALLER_REPO}" \
+              "$f"
+          done
 
       - name: Publish GitHub Release with Verified Receipts
         if: ${{ inputs.publish_github_release && startsWith(github.ref, 'refs/tags/') }}
@@ -215,12 +310,24 @@ jobs:
           ARTIFACT_PATH: ${{ inputs.artifact_path }}
           PROVENANCE_PATH: ${{ inputs.provenance_path }}
           SBOM_PATH: ${{ inputs.sbom_path }}
+          CHK512: ${{ steps.bom_files.outputs.chk512 }}
+          CHK256: ${{ steps.bom_files.outputs.chk256 }}
         run: |
           set -euo pipefail
-          ASSETS=("$ARTIFACT_PATH" "${ARTIFACT_PATH}.sha256" "$PROVENANCE_PATH" "$SBOM_PATH")
-          if [ -f "${ARTIFACT_PATH}.cosign.bundle" ]; then
-            ASSETS+=("${ARTIFACT_PATH}.cosign.bundle")
-          fi
+          ASSETS=(
+            "$ARTIFACT_PATH"
+            "${ARTIFACT_PATH}.sha256"
+            "${ARTIFACT_PATH}.sha512"
+            "$PROVENANCE_PATH"
+            "$SBOM_PATH"
+            "$CHK512"
+            "$CHK256"
+          )
+          for f in "$ARTIFACT_PATH" "$SBOM_PATH" "$CHK512" "$CHK256"; do
+            if [ -f "${f}.cosign.bundle" ]; then
+              ASSETS+=("${f}.cosign.bundle")
+            fi
+          done
           if gh release view "$TAG" >/dev/null 2>&1; then
             gh release upload "$TAG" "${ASSETS[@]}" --clobber
           else
@@ -234,8 +341,14 @@ jobs:
           path: |
             ${{ inputs.artifact_path }}
             ${{ inputs.artifact_path }}.sha256
+            ${{ inputs.artifact_path }}.sha512
             ${{ inputs.artifact_path }}.cosign.bundle
             ${{ inputs.provenance_path }}
             ${{ inputs.sbom_path }}
+            ${{ inputs.sbom_path }}.cosign.bundle
+            ${{ steps.bom_files.outputs.chk512 }}
+            ${{ steps.bom_files.outputs.chk512 }}.cosign.bundle
+            ${{ steps.bom_files.outputs.chk256 }}
+            ${{ steps.bom_files.outputs.chk256 }}.cosign.bundle
           if-no-files-found: ignore
           retention-days: 30

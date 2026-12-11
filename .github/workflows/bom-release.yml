@@ -1,0 +1,246 @@
+name: Composable CycloneDX SBOM Release
+
+# Reusable open-source CycloneDX SBOM release workflow (RFC-2026-12-10-85).
+# Composes cleanly after GoReleaser, macOS codesign/notarization, or custom
+# multi-OS build jobs (`needs: [release]`). For read-only non-release CI
+# repos (e.g. packaging taps), use `.github/workflows/bom-artifact.yml`.
+#
+# Callers MUST grant job permissions:
+#   contents: write
+#   id-token: write
+#   attestations: write
+#
+# Emits:
+#   - <repo_slug>.sbom.cdx.json (Syft CycloneDX 1.6 + SHA-512-pinned bomhound)
+#   - <repo_slug>.sbom-checksums.sha512.txt & .sha256.txt
+#   - Sigstore Cosign keyless OIDC bundles + GitHub Artifact Attestations (public)
+
+permissions:
+  contents: read
+
+on:
+  workflow_call:
+    inputs:
+      repo_slug:
+        description: "Short artifact prefix (lowercase ASCII slug, e.g. airlock, locksmith)"
+        required: true
+        type: string
+      kit_ref:
+        description: "Optional 40-char commit SHA pinning bonjoski/.github helper scripts"
+        required: false
+        type: string
+        default: ""
+      verify_git_signature:
+        description: "Fail closed if the release commit lacks a GitHub-verified cryptographic signature"
+        required: false
+        type: boolean
+        default: true
+      enable_cosign:
+        description: "Sign and verify SBOM artifacts with keyless Sigstore Cosign OIDC (public repos only)"
+        required: false
+        type: boolean
+        default: true
+      enable_github_attestation:
+        description: "Emit GitHub Artifact Attestations via actions/attest (public repos only)"
+        required: false
+        type: boolean
+        default: true
+      publish_github_release:
+        description: "Attach SBOM, dual checksums, and Cosign bundles to the GitHub Release on v* tags"
+        required: false
+        type: boolean
+        default: true
+      artifact_retention_days:
+        description: "GitHub Actions artifact retention period in days"
+        required: false
+        type: number
+        default: 90
+
+jobs:
+  bom-release:
+    name: Generate, Validate & Ship SBOM
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+    steps:
+      - name: Checkout target repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 1
+          persist-credentials: false
+
+      - name: Checkout pinned BOM kit
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: bonjoski/.github
+          ref: ${{ inputs.kit_ref || 'main' }}
+          path: .paved-road-kit
+          sparse-checkout: |
+            scripts/install_bonjoski_tool.py
+            scripts/pinned-tools.json
+            scripts/validate_bom_artifacts.py
+          fetch-depth: 1
+          persist-credentials: false
+
+      - name: Relocate pinned kit out of workspace and validate inputs
+        env:
+          REPO_SLUG: ${{ inputs.repo_slug }}
+          KIT_REF: ${{ inputs.kit_ref }}
+        run: |
+          set -euo pipefail
+          KIT_DIR="${RUNNER_TEMP}/paved-road-kit"
+          rm -rf "$KIT_DIR"
+          mv .paved-road-kit "$KIT_DIR"
+          python3 "${KIT_DIR}/scripts/validate_bom_artifacts.py" validate-inputs \
+            --repo-slug "$REPO_SLUG" \
+            --kit-ref "$KIT_REF"
+          mkdir -p dist
+
+      - name: Verify release commit cryptographic signature (fail-closed)
+        if: ${{ inputs.verify_git_signature && startsWith(github.ref, 'refs/tags/') }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          COMMIT_SHA: ${{ github.sha }}
+          REPO_FULL: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          sig_status="$(git log -1 --format='%G?')"
+          echo "Release HEAD local git signature status: $sig_status"
+          case "$sig_status" in
+            G|U|E) ;;
+            *)
+              echo "::error::Release commit signature rejected (git %G?='${sig_status}'). Sign locally with 'git commit -S'."
+              exit 1
+              ;;
+          esac
+          verified="$(gh api "repos/${REPO_FULL}/commits/${COMMIT_SHA}" --jq '.commit.verification.verified')"
+          reason="$(gh api "repos/${REPO_FULL}/commits/${COMMIT_SHA}" --jq '.commit.verification.reason')"
+          if [ "$verified" != "true" ]; then
+            echo "::error::Release commit signature not verified by GitHub (reason=${reason})."
+            exit 1
+          fi
+          echo "✔ Verified GitHub cryptographic commit signature (${reason})"
+
+      - name: Install SHA-512-verified bomhound (fail-closed)
+        run: |
+          set -euo pipefail
+          KIT_DIR="${RUNNER_TEMP}/paved-road-kit"
+          python3 "${KIT_DIR}/scripts/install_bonjoski_tool.py" \
+            --manifest "${KIT_DIR}/scripts/pinned-tools.json" \
+            --dest "$HOME/.local/bin" \
+            --github-path \
+            bomhound
+
+      - name: Generate base CycloneDX SBOM (local file only; no auto-upload)
+        uses: anchore/sbom-action@dfcb83b97731532d72be422cbc51ee64adb6fd56 # v0.24.4
+        with:
+          format: cyclonedx-json
+          output-file: dist/base.sbom.cdx.json
+          upload-artifact: false
+          upload-release-assets: false
+
+      - name: Enrich CycloneDX SBOM legal attribution with bomhound
+        env:
+          REPO_SLUG: ${{ inputs.repo_slug }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          SBOM_OUT="dist/${REPO_SLUG}.sbom.cdx.json"
+          mv dist/base.sbom.cdx.json "$SBOM_OUT"
+          bomhound --version
+          printf '%s\n' "$GH_TOKEN" | bomhound -token-stdin -in-place "$SBOM_OUT"
+
+      - name: Validate SBOM schema, quarantine secrets & emit dual checksums
+        env:
+          REPO_SLUG: ${{ inputs.repo_slug }}
+        run: |
+          set -euo pipefail
+          KIT_DIR="${RUNNER_TEMP}/paved-road-kit"
+          SBOM_OUT="dist/${REPO_SLUG}.sbom.cdx.json"
+          CHK512="dist/${REPO_SLUG}.sbom-checksums.sha512.txt"
+          CHK256="dist/${REPO_SLUG}.sbom-checksums.sha256.txt"
+
+          python3 "${KIT_DIR}/scripts/validate_bom_artifacts.py" validate \
+            --sbom "$SBOM_OUT"
+          python3 "${KIT_DIR}/scripts/validate_bom_artifacts.py" checksums \
+            --sha512-out "$CHK512" \
+            --sha256-out "$CHK256" \
+            "$SBOM_OUT"
+
+          (cd dist && sha512sum -c "$(basename "$CHK512")" && sha256sum -c "$(basename "$CHK256")")
+
+      - name: Install Sigstore cosign
+        if: ${{ inputs.enable_cosign }}
+        uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
+
+      - name: Sign and verify SBOM artifacts with Sigstore cosign
+        if: ${{ inputs.enable_cosign }}
+        env:
+          REPO_SLUG: ${{ inputs.repo_slug }}
+          CALLER_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          TARGETS=(
+            "dist/${REPO_SLUG}.sbom.cdx.json"
+            "dist/${REPO_SLUG}.sbom-checksums.sha512.txt"
+            "dist/${REPO_SLUG}.sbom-checksums.sha256.txt"
+          )
+          for f in "${TARGETS[@]}"; do
+            cosign sign-blob --yes --bundle "${f}.cosign.bundle" "$f"
+            cosign verify-blob \
+              --bundle "${f}.cosign.bundle" \
+              --certificate-oidc-issuer "https://token.actions.githubusercontent.com" \
+              --certificate-identity-regexp "^https://github\.com/bonjoski/\.github/\.github/workflows/bom-release\.yml@" \
+              --certificate-github-workflow-repository "${CALLER_REPO}" \
+              "$f"
+          done
+
+      - name: Attest CycloneDX SBOM via GitHub Artifact Attestations
+        if: ${{ inputs.enable_github_attestation }}
+        uses: actions/attest@59d89421af93a897026c735860bf21b6eb4f7b26 # v4.1.0
+        with:
+          subject-path: |
+            dist/${{ inputs.repo_slug }}.sbom-checksums.sha512.txt
+            dist/${{ inputs.repo_slug }}.sbom-checksums.sha256.txt
+          sbom-path: dist/${{ inputs.repo_slug }}.sbom.cdx.json
+
+      - name: Publish SBOM to GitHub Release
+        if: ${{ inputs.publish_github_release && startsWith(github.ref, 'refs/tags/') }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+          REPO_SLUG: ${{ inputs.repo_slug }}
+        run: |
+          set -euo pipefail
+          ASSETS=(
+            "dist/${REPO_SLUG}.sbom.cdx.json"
+            "dist/${REPO_SLUG}.sbom-checksums.sha512.txt"
+            "dist/${REPO_SLUG}.sbom-checksums.sha256.txt"
+          )
+          for f in "${ASSETS[@]}"; do
+            if [ -f "${f}.cosign.bundle" ]; then
+              ASSETS+=("${f}.cosign.bundle")
+            fi
+          done
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" "${ASSETS[@]}" --clobber
+          else
+            gh release create "$TAG" "${ASSETS[@]}" --generate-notes --title "$TAG"
+          fi
+
+      - name: Upload verified SBOM workflow artifacts
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: ${{ inputs.repo_slug }}-sbom
+          path: |
+            dist/${{ inputs.repo_slug }}.sbom.cdx.json
+            dist/${{ inputs.repo_slug }}.sbom-checksums.sha512.txt
+            dist/${{ inputs.repo_slug }}.sbom-checksums.sha256.txt
+            dist/${{ inputs.repo_slug }}.sbom.cdx.json.cosign.bundle
+            dist/${{ inputs.repo_slug }}.sbom-checksums.sha512.txt.cosign.bundle
+            dist/${{ inputs.repo_slug }}.sbom-checksums.sha256.txt.cosign.bundle
+          if-no-files-found: ignore
+          retention-days: ${{ inputs.artifact_retention_days }}

@@ -1,0 +1,126 @@
+name: Read-Only CycloneDX SBOM CI Artifact
+
+# Reusable least-privilege (`contents: read` only) SBOM workflow for
+# non-binary infrastructure and Homebrew tap repositories (RFC-2026-12-10-85).
+# Never requests contents:write, id-token:write, or attestations:write.
+
+permissions:
+  contents: read
+
+on:
+  workflow_call:
+    inputs:
+      repo_slug:
+        description: "Short artifact prefix (lowercase ASCII slug, e.g. dotgithub, homebrew-tap)"
+        required: true
+        type: string
+      kit_ref:
+        description: "Optional 40-char commit SHA pinning bonjoski/.github helper scripts"
+        required: false
+        type: string
+        default: ""
+      artifact_retention_days:
+        description: "GitHub Actions artifact retention period in days"
+        required: false
+        type: number
+        default: 90
+
+jobs:
+  bom-artifact:
+    name: Generate & Validate SBOM Artifact
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout target repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 1
+          persist-credentials: false
+
+      - name: Checkout pinned BOM kit
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: bonjoski/.github
+          ref: ${{ inputs.kit_ref || 'main' }}
+          path: .paved-road-kit
+          sparse-checkout: |
+            scripts/install_bonjoski_tool.py
+            scripts/pinned-tools.json
+            scripts/validate_bom_artifacts.py
+          fetch-depth: 1
+          persist-credentials: false
+
+      - name: Relocate pinned kit out of workspace and validate inputs
+        env:
+          REPO_SLUG: ${{ inputs.repo_slug }}
+          KIT_REF: ${{ inputs.kit_ref }}
+        run: |
+          set -euo pipefail
+          KIT_DIR="${RUNNER_TEMP}/paved-road-kit"
+          rm -rf "$KIT_DIR"
+          mv .paved-road-kit "$KIT_DIR"
+          python3 "${KIT_DIR}/scripts/validate_bom_artifacts.py" validate-inputs \
+            --repo-slug "$REPO_SLUG" \
+            --kit-ref "$KIT_REF"
+          mkdir -p dist
+
+      - name: Install SHA-512-verified bomhound (fail-closed)
+        run: |
+          set -euo pipefail
+          KIT_DIR="${RUNNER_TEMP}/paved-road-kit"
+          python3 "${KIT_DIR}/scripts/install_bonjoski_tool.py" \
+            --manifest "${KIT_DIR}/scripts/pinned-tools.json" \
+            --dest "$HOME/.local/bin" \
+            --github-path \
+            bomhound
+
+      - name: Generate base CycloneDX SBOM (local file only; no auto-upload)
+        uses: anchore/sbom-action@dfcb83b97731532d72be422cbc51ee64adb6fd56 # v0.24.4
+        with:
+          format: cyclonedx-json
+          output-file: dist/base.sbom.cdx.json
+          upload-artifact: false
+          upload-release-assets: false
+
+      - name: Enrich CycloneDX SBOM legal attribution with bomhound
+        env:
+          REPO_SLUG: ${{ inputs.repo_slug }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          SBOM_OUT="dist/${REPO_SLUG}.sbom.cdx.json"
+          mv dist/base.sbom.cdx.json "$SBOM_OUT"
+          bomhound --version
+          printf '%s\n' "$GH_TOKEN" | bomhound -token-stdin -in-place "$SBOM_OUT"
+
+      - name: Validate SBOM schema, quarantine secrets & emit dual checksums
+        env:
+          REPO_SLUG: ${{ inputs.repo_slug }}
+        run: |
+          set -euo pipefail
+          KIT_DIR="${RUNNER_TEMP}/paved-road-kit"
+          SBOM_OUT="dist/${REPO_SLUG}.sbom.cdx.json"
+          CHK512="dist/${REPO_SLUG}.sbom-checksums.sha512.txt"
+          CHK256="dist/${REPO_SLUG}.sbom-checksums.sha256.txt"
+
+          python3 "${KIT_DIR}/scripts/validate_bom_artifacts.py" validate \
+            --sbom "$SBOM_OUT"
+          python3 "${KIT_DIR}/scripts/validate_bom_artifacts.py" checksums \
+            --sha512-out "$CHK512" \
+            --sha256-out "$CHK256" \
+            "$SBOM_OUT"
+
+          (cd dist && sha512sum -c "$(basename "$CHK512")" && sha256sum -c "$(basename "$CHK256")")
+
+      - name: Upload verified SBOM workflow artifacts
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: ${{ inputs.repo_slug }}-sbom
+          path: |
+            dist/${{ inputs.repo_slug }}.sbom.cdx.json
+            dist/${{ inputs.repo_slug }}.sbom-checksums.sha512.txt
+            dist/${{ inputs.repo_slug }}.sbom-checksums.sha256.txt
+          if-no-files-found: error
+          retention-days: ${{ inputs.artifact_retention_days }}

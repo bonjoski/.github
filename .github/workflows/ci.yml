@@ -23,3 +23,8 @@ jobs:
           test -s SECURITY.md
           test -s README.md
           grep -Fq "7BB5B44244E586B0" SECURITY.md
+
+      - name: Run Paved-Road & BOM kit security unit tests
+        run: |
+          set -euo pipefail
+          python3 -m unittest discover -s scripts -p 'test_*.py' -v
