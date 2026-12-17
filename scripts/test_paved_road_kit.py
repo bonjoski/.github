@@ -689,6 +689,17 @@ class TestBOMReleaseWorkflowInvariants(unittest.TestCase):
         self.assertNotIn("attestations: write", text)
         self.assertIn("contents: read", text)
 
+    def test_release_workflows_enforce_git_signature_unconditionally(self) -> None:
+        for name in ("paved-road-release.yml", "bom-release.yml"):
+            wf = REPO_ROOT / ".github" / "workflows" / name
+            text = wf.read_text(encoding="utf-8")
+            self.assertIn("if: ${{ inputs.verify_git_signature }}", text, f"{name} must gate signatures unconditionally")
+            self.assertNotIn(
+                "inputs.verify_git_signature && startsWith(github.ref",
+                text,
+                f"{name} must not skip verify_git_signature on workflow_dispatch",
+            )
+
 
 if __name__ == "__main__":
     unittest.main()
