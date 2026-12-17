@@ -100,7 +100,7 @@ jobs:
           mkdir -p dist
 
       - name: Verify release commit cryptographic signature (fail-closed)
-        if: ${{ inputs.verify_git_signature && startsWith(github.ref, 'refs/tags/') }}
+        if: ${{ inputs.verify_git_signature }}
         env:
           GH_TOKEN: ${{ github.token }}
           COMMIT_SHA: ${{ github.sha }}
