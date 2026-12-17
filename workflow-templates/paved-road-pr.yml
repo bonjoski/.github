@@ -3,7 +3,7 @@ name: Paved-Road Diff-Only PR Gate
 # Starter workflow template calling the reusable open-source diff-only PR gate
 # in bonjoski/.github. Strictly uses on: pull_request (least-privilege read-only
 # permissions on forks; never uses unsafe privileged PR triggers).
-# Downstream repos may pin @main to a specific release commit SHA for extra rigor.
+# Downstream repos should pin @main to a 40-character release commit SHA.
 
 permissions:
   contents: read
@@ -21,6 +21,8 @@ jobs:
       run_argus: true
       run_soulcaster: true
       run_aegisbox: false
-      aegisbox_target: http://127.0.0.1:8080
+      aegisbox_mode: auto
+      require_lenses_trailer: false
+      verify_local_receipts: false
       post_pr_comment: false
       fail_on_proven: true
