@@ -1,0 +1,83 @@
+name: Sync Pinned Paved-Road Tools
+
+on:
+  schedule:
+    # Check daily at 13:00 UTC for new signed bonjoski tool releases and open a PR.
+    - cron: "0 13 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: sync-pinned-tools
+  cancel-in-progress: false
+
+jobs:
+  sync-pinned-tools:
+    name: Refresh SHA-512 Pinned Tools Manifest
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+      pull-requests: write
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 1
+          persist-credentials: false
+
+      - name: Sync scripts/pinned-tools.json against signed latest releases
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          python3 scripts/sync_pinned_tools.py --manifest scripts/pinned-tools.json --write
+
+      - name: Run Paved-Road & Sync security unit tests
+        run: |
+          set -euo pipefail
+          python3 -m unittest discover -s scripts -p 'test_*.py' -v
+
+      - name: Open or update pull request if manifest changed
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          if git diff --quiet -- scripts/pinned-tools.json; then
+            echo "✔ No manifest drift; skipping PR creation."
+            exit 0
+          fi
+
+          BRANCH="chore/sync-pinned-tools"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git checkout -B "$BRANCH"
+          git add scripts/pinned-tools.json
+          git commit -m "chore(scripts): sync pinned-tools.json to latest signed releases"
+
+          AUTH_B64="$(printf 'x-access-token:%s' "$GH_TOKEN" | base64 | tr -d '\r\n')"
+          REMOTE_OID="$(git ls-remote origin "refs/heads/${BRANCH}" | awk '{print $1}')"
+          if [ -n "$REMOTE_OID" ]; then
+            LEASE_ARG="--force-with-lease=${BRANCH}:${REMOTE_OID}"
+          else
+            LEASE_ARG="--force-with-lease=${BRANCH}:"
+          fi
+
+          # Pass auth via env-configured git config instead of argv (-c) so token stays out of ps/cmdline.
+          GIT_CONFIG_COUNT=1 \
+          GIT_CONFIG_KEY_0="http.https://github.com/.extraheader" \
+          GIT_CONFIG_VALUE_0="AUTHORIZATION: basic ${AUTH_B64}" \
+            git push "$LEASE_ARG" origin "HEAD:${BRANCH}"
+
+          EXISTING_PR="$(gh pr list --head "$BRANCH" --state open --json number --jq '.[0].number // ""')"
+          if [ -z "$EXISTING_PR" ]; then
+            gh pr create \
+              --base main \
+              --head "$BRANCH" \
+              --title "chore(scripts): sync pinned-tools.json to latest releases" \
+              --body "Automated SHA-512-verified refresh of \`scripts/pinned-tools.json\` via \`scripts/sync_pinned_tools.py\` (verified signed release tags + unit tests passed in \`sync-pinned-tools.yml\`)."
+          else
+            gh pr comment "$EXISTING_PR" --body "Updated \`scripts/pinned-tools.json\` with newly published signed release digests (unit tests passed in \`sync-pinned-tools.yml\`)."
+          fi
