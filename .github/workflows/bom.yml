@@ -12,8 +12,8 @@ jobs:
   sbom-artifact:
     permissions:
       contents: read
-    uses: bonjoski/.github/.github/workflows/bom-artifact.yml@221990f7fede186eea2d1a017372e8cd476cf1eb
+    uses: bonjoski/.github/.github/workflows/bom-artifact.yml@5d223f766b5a02de534e26c288d5523ac269ecc8
     with:
       repo_slug: dotgithub
-      kit_ref: "221990f7fede186eea2d1a017372e8cd476cf1eb"
+      kit_ref: "5d223f766b5a02de534e26c288d5523ac269ecc8"
       artifact_retention_days: 90
