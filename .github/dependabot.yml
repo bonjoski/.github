@@ -1,0 +1,15 @@
+version: 2
+updates:
+  # GitHub Actions (keeps actions/*, sigstore/cosign-installer, anchore/sbom-action SHA-pinned & current)
+  - package-ecosystem: "github-actions"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+      day: "monday"
+      time: "09:00"
+    cooldown:
+      default-days: 7
+    open-pull-requests-limit: 5
+    commit-message:
+      prefix: "ci"
+      include: "scope"

@@ -49,13 +49,13 @@ jobs:
 - **`require_lenses_trailer`:** Strictly parses RFC-822 `Coppermind-Lenses:` trailers via `git log --format='%(trailers:key=Coppermind-Lenses,valueonly,unfold)'` on cryptographically signed commits verified via GitHub's commit verification API (plus local git signature checks and pure-merge `merge-tree` enforcement) and fails closed on unsigned commits, body-spoofed trailers, evil merges, or any `CRITICAL`/`HIGH` lens count (`>0`).
 - **`verify_local_receipts`:** Calls [`verify-local-receipts.yml`](.github/workflows/verify-local-receipts.yml) to validate local `soulcaster` SLSA v1.0 / in-toto provenance, `bomhound` CycloneDX SBOMs, `BLPR-v1` DSSE receipts (`blpr_dir`), and PR/HEAD commit signatures.
 
-### 2. Automated Pinned Tool Sync (`sync-pinned-tools.yml`)
+### 2. Automated Portfolio Pin-Sync Pipeline (`sync-pinned-tools.yml`, Dependabot & `sync-caller-pins.yml`)
 
-[`sync-pinned-tools.yml`](.github/workflows/sync-pinned-tools.yml) runs daily at `13:00 UTC` (and on `workflow_dispatch`) via [`scripts/sync_pinned_tools.py`](scripts/sync_pinned_tools.py):
+All three dependency layers stay aligned automatically via reviewable Pull Requests (never pushing directly to protected `main`):
 
-- Queries latest GitHub Releases for `argus`, `soulcaster`, `bomhound`, `aegisbox`, and `airlock`.
-- Verifies signed release tags/digests, recomputes **SHA-512** hashes of both the release `.tar.gz` archive and extracted binary (`schema_version: 2.0.0`), and runs the full `scripts/test_*.py` suite.
-- Opens a reviewable Pull Request updating [`scripts/pinned-tools.json`](scripts/pinned-tools.json) (never pushes directly to protected `main`).
+1. **Tool binaries ([`sync-pinned-tools.yml`](.github/workflows/sync-pinned-tools.yml)):** Runs daily at `13:00 UTC` (and on `workflow_dispatch`) via [`scripts/sync_pinned_tools.py`](scripts/sync_pinned_tools.py) — queries latest GitHub Releases for `argus`, `soulcaster`, `bomhound`, `aegisbox`, and `airlock`, verifies signed release tags/commits and **SHA-512** archive + binary digests (`schema_version: 2.0.0`), runs `scripts/test_*.py`, and opens a PR updating [`scripts/pinned-tools.json`](scripts/pinned-tools.json).
+2. **Reusable workflow action SHAs ([`.github/dependabot.yml`](.github/dependabot.yml)):** Weekly Monday `github-actions` updates with a 7-day cooldown keep `actions/*`, `sigstore/cosign-installer`, and `anchore/sbom-action` SHA-pinned and current.
+3. **Caller workflow/`kit_ref` SHA pins & Go patch versions ([`sync-caller-pins.yml`](.github/workflows/sync-caller-pins.yml)):** Runs weekly Mondays at `14:00 UTC` (and on `workflow_dispatch`) via [`scripts/sync_caller_pins.py`](scripts/sync_caller_pins.py) — verifies `bonjoski/.github` `main` commit signature, resolves latest stable Go patch versions from `go.dev`, and opens reviewable PRs across public caller repositories (`uses: bonjoski/.github/...@<SHA>`, `kit_ref: "<SHA>"`, `actions/checkout` `ref`, and `go_version`) when `PORTFOLIO_SYNC_TOKEN` (`repo` + `workflow` scope) is set (or emits a fail-closed drift report in `--check` mode). Locally, export `GH_TOKEN` (from `gh auth token`) and run `python3 scripts/sync_caller_pins.py --portfolio --include-self --check` (or `--write`).
 
 ### 3. Receipt-Based Releases (`paved-road-release.yml` & `bom-release.yml`)
 
