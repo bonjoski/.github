@@ -1,0 +1,108 @@
+name: Sync Caller Workflow & Go Patch Pins
+
+on:
+  schedule:
+    # Weekly Monday at 14:00 UTC (after Dependabot 09:00 and sync-pinned-tools 13:00 UTC).
+    - cron: "0 14 * * 1"
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: "Execution mode: auto (write if PORTFOLIO_SYNC_TOKEN set, else check), check, or write"
+        required: false
+        type: string
+        default: "auto"
+      repos:
+        description: "Optional space-separated public repo names under bonjoski/ (blank = all public repos)"
+        required: false
+        type: string
+        default: ""
+
+permissions:
+  contents: read
+
+concurrency:
+  group: sync-caller-pins
+  cancel-in-progress: false
+
+jobs:
+  sync-caller-pins:
+    name: Sync Public Caller Pins & Go Patches
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 1
+          persist-credentials: false
+
+      - name: Run Paved-Road & Sync security unit tests
+        run: |
+          set -euo pipefail
+          python3 -m unittest discover -s scripts -p 'test_*.py' -v
+
+      - name: Sync caller workflow SHAs, kit_ref & Go patch pins
+        env:
+          PORTFOLIO_SYNC_TOKEN: ${{ secrets.PORTFOLIO_SYNC_TOKEN }}
+          GH_TOKEN: ${{ github.token }}
+          DISPATCH_MODE: ${{ inputs.mode || 'auto' }}
+          REPOS_INPUT: ${{ inputs.repos || '' }}
+        run: |
+          set -euo pipefail
+          SUMMARY_FILE="${RUNNER_TEMP}/caller-pins-summary.md"
+          rm -f "$SUMMARY_FILE"
+
+          case "$DISPATCH_MODE" in
+            auto)
+              if [ -n "${PORTFOLIO_SYNC_TOKEN:-}" ]; then
+                FLAG="--write"
+              else
+                FLAG="--check"
+              fi
+              ;;
+            check)
+              FLAG="--check"
+              ;;
+            write)
+              if [ -z "${PORTFOLIO_SYNC_TOKEN:-}" ]; then
+                echo "::error::PORTFOLIO_SYNC_TOKEN secret (repo + workflow scope) is required for write mode."
+                exit 1
+              fi
+              FLAG="--write"
+              ;;
+            *)
+              echo "::error::Unsupported mode '$DISPATCH_MODE' (expected auto, check, or write)."
+              exit 1
+              ;;
+          esac
+
+          EXTRA_ARGS=()
+          if [ -n "${REPOS_INPUT:-}" ]; then
+            read -ra REPO_LIST <<< "$REPOS_INPUT"
+            if (( ${#REPO_LIST[@]} > 0 )); then
+              for r in "${REPO_LIST[@]}"; do
+                if [[ ! "$r" =~ ^[A-Za-z0-9._][A-Za-z0-9._-]{0,99}$ ]] || [ "$r" = "." ] || [[ "$r" == *".."* ]]; then
+                  echo "::error::Invalid repo name '$r' in repos input."
+                  exit 1
+                fi
+              done
+              EXTRA_ARGS+=(--repos "${REPO_LIST[@]}")
+            fi
+          fi
+
+          set +e
+          python3 scripts/sync_caller_pins.py \
+            --portfolio \
+            --include-self \
+            "$FLAG" \
+            --summary-file "$SUMMARY_FILE" \
+            "${EXTRA_ARGS[@]}"
+          rc=$?
+          set -e
+
+          if [ -f "$SUMMARY_FILE" ]; then
+            cat "$SUMMARY_FILE" >> "$GITHUB_STEP_SUMMARY"
+          fi
+          exit "$rc"

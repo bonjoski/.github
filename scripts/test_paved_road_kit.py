@@ -282,10 +282,18 @@ class TestWorkflowYAML_SHAPinnedAndNoPullRequestTarget(unittest.TestCase):
         for expected in (
             ".github/workflows/paved-road-pr.yml",
             ".github/workflows/paved-road-release.yml",
+            ".github/workflows/sync-pinned-tools.yml",
+            ".github/workflows/sync-caller-pins.yml",
             "workflow-templates/paved-road-pr.yml",
             "workflow-templates/paved-road-release.yml",
         ):
             self.assertIn(expected, names, f"Missing required paved-road workflow: {expected}")
+
+        dependabot_path = REPO_ROOT / ".github" / "dependabot.yml"
+        self.assertTrue(dependabot_path.is_file(), "Missing .github/dependabot.yml")
+        dep_text = dependabot_path.read_text(encoding="utf-8")
+        self.assertIn('package-ecosystem: "github-actions"', dep_text)
+        self.assertIn("default-days: 7", dep_text)
 
         # Verify companion .properties.json files are valid JSON with required metadata.
         for prop_rel in (

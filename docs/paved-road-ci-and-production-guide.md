@@ -130,3 +130,15 @@ Both reusable workflows (`paved-road-pr.yml` and `paved-road-release.yml`) now i
 * Verifies exact 128-hex archive `sha512` BEFORE extraction AND exact 128-hex `binary_sha512` before atomic install and on every cache hit (zero unverified `curl | sh`, zero untrusted cache markers).
 * Rejects tar-slip (`..`), absolute paths, and symlink/hardlink archive members.
 * Fails closed instead of silently skipping when an enabled tool is missing.
+
+### 3-Layer Automated Pin-Sync (`UNIT-07`)
+* **Layer 1 (`scripts/pinned-tools.json`):** `sync-pinned-tools.yml` + `scripts/sync_pinned_tools.py` refreshes signed tool releases daily via PR.
+* **Layer 2 (`.github/dependabot.yml`):** Weekly `github-actions` updates with 7-day cooldown keep third-party action SHAs inside `bonjoski/.github` current.
+* **Layer 3 (`sync-caller-pins.yml` + `scripts/sync_caller_pins.py`):** Syncs caller `bonjoski/.github` workflow SHAs, `kit_ref` inputs, `actions/checkout` refs, and Go patch versions (`go_version`) via reviewable PRs:
+  ```bash
+  # Check public caller pin drift across bonjoski repositories (with GH_TOKEN exported from `gh auth token`)
+  python3 scripts/sync_caller_pins.py --portfolio --include-self --check
+
+  # Open/update reviewable PRs for drifting public caller repositories
+  python3 scripts/sync_caller_pins.py --portfolio --include-self --write
+  ```
