@@ -55,7 +55,8 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          fetch-depth: 1
+          fetch-depth: 2
+          persist-credentials: false
 
       - name: Verify SLSA v1.0 / in-toto Provenance Receipt
         env:
@@ -142,15 +143,37 @@ jobs:
 
       - name: Check HEAD Commit Signature Presence
         if: ${{ inputs.verify_git_signature }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EVENT_NAME: ${{ github.event_name }}
+          PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          REPO_FULL: ${{ github.repository }}
         run: |
           set -euo pipefail
-          sig_status="$(git log -1 --format='%G?')"
-          echo "HEAD commit signature status: $sig_status"
-          if [ "$sig_status" = "N" ]; then
-            echo "::error::HEAD commit is unsigned. Sign commits locally with 'git commit -S' (or locksmith git-sign)."
+          TARGET_REF="HEAD"
+          if [ "$EVENT_NAME" = "pull_request" ]; then
+            if [ -n "$PR_HEAD_SHA" ] && git rev-parse --verify "$PR_HEAD_SHA" >/dev/null 2>&1; then
+              TARGET_REF="$PR_HEAD_SHA"
+            elif git rev-parse --verify HEAD^2 >/dev/null 2>&1; then
+              TARGET_REF="HEAD^2"
+            fi
+          fi
+          TARGET_SHA="$(git rev-parse "$TARGET_REF")"
+          sig_status="$(git log -1 --format='%G?' "$TARGET_SHA")"
+          echo "Target commit ($TARGET_SHA) local git signature status: $sig_status"
+          case "$sig_status" in
+            B|X|Y|R)
+              echo "::error::Commit $TARGET_SHA has an invalid, expired, or revoked signature (status=${sig_status})."
+              exit 1
+              ;;
+          esac
+          verified="$(gh api "repos/${REPO_FULL}/commits/${TARGET_SHA}" --jq '.commit.verification.verified')"
+          reason="$(gh api "repos/${REPO_FULL}/commits/${TARGET_SHA}" --jq '.commit.verification.reason')"
+          if [ "$verified" != "true" ]; then
+            echo "::error::Commit $TARGET_SHA signature not verified by GitHub (reason=${reason}). Sign commits locally with 'git commit -S' (or locksmith git-sign)."
             exit 1
           fi
-          echo "✔ HEAD commit carries a cryptographic signature (status: $sig_status)"
+          echo "✔ Verified GitHub cryptographic commit signature (${reason}) for $TARGET_SHA"
 
       - name: Verify Local BLPR-v1 DSSE Provenance Receipts
         if: ${{ inputs.blpr_dir != '' }}

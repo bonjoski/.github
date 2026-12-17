@@ -28,8 +28,10 @@ Traditional security pipelines dump hundreds of unverified legacy warnings on ev
 
 1. **`argus vet --lockfile <path> --json`**: Intercepts newly added slopsquatted or typosquatted packages across modified lockfiles.
 2. **`soulcaster verify-patch -patch .paved-road/pr.patch -json`**: Differential AST security check strictly on modified lines.
-3. **`aegisbox test --ai-safety --allow-degraded-local --json`** *(optional)*: Runs deterministic abuse-case probes against a strictly loopback (`127.0.0.1`) local endpoint.
-4. **Zero-Noise Fix-Forward Formatter ([`scripts/format_fixforward_pr.py`](../scripts/format_fixforward_pr.py))**:
+3. **`aegisbox test` (`range` or `--ai-safety --allow-degraded-local --json`)** *(optional)*: Runs either the ARTEX adversarial range (`range`) or deterministic abuse-case probes against a local MCP STDIO command (`aegisbox_mcp_cmd`), CLI handler (`aegisbox_cli_cmd`), or strictly loopback (`127.0.0.1`) endpoint (`aegisbox_target`).
+4. **Signed `Coppermind-Lenses:` Trailer Gate (`require_lenses_trailer`)** *(optional)*: Verifies cryptographic commit signatures and strict RFC-822 `Coppermind-Lenses:` trailers (`0` critical/high findings) across PR commits.
+5. **Local Receipt Verification (`verify_local_receipts`)** *(optional)*: Invokes `verify-local-receipts.yml` to validate local `soulcaster` SLSA v1.0 provenance, `bomhound` CycloneDX SBOMs, and `BLPR-v1` DSSE receipts.
+6. **Zero-Noise Fix-Forward Formatter ([`scripts/format_fixforward_pr.py`](../scripts/format_fixforward_pr.py))**:
    - Drops any finding where `proven != true`.
    - Caps PR comments to **at most 5 findings** (with overflow count linked to the workflow summary).
    - Strips `<script>`, `<iframe>`, `<img>`, `javascript:`, and triple-backtick code-fence breakouts.
@@ -57,6 +59,9 @@ jobs:
       run_argus: true
       run_soulcaster: true
       run_aegisbox: false
+      aegisbox_mode: auto
+      require_lenses_trailer: false
+      verify_local_receipts: false
       post_pr_comment: false
       fail_on_proven: true
 ```

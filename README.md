@@ -1,6 +1,6 @@
-# @bonjoski Default Community & Security Files
+# `@bonjoski` Default Community & Security Files
 
-This repository provides account-wide default health, community, and security configuration for [@bonjoski](https://github.com/bonjoski) repositories.
+This repository provides account-wide default health, community, reusable CI workflows, and security configuration for [@bonjoski](https://github.com/bonjoski) repositories.
 
 ---
 
@@ -15,7 +15,56 @@ All repositories under `@bonjoski` operate strictly within personal, single-deve
 
 ---
 
+## 🔄 Reusable Workflows & Opt-In Recipes
+
+### 1. Diff-Only PR Gate (`paved-road-pr.yml`)
+
+[`paved-road-pr.yml`](.github/workflows/paved-road-pr.yml) installs SHA-512-verified binaries from [`scripts/pinned-tools.json`](scripts/pinned-tools.json), runs diff-only `argus` and `soulcaster` checks, and optionally enforces `aegisbox` adversarial verification, signed `Coppermind-Lenses:` commit trailers, and local cryptographic receipts:
+
+```yaml
+jobs:
+  paved-road-pr:
+    uses: bonjoski/.github/.github/workflows/paved-road-pr.yml@<40-char-sha>
+    with:
+      base_ref: origin/main
+      run_argus: true
+      run_soulcaster: true
+      # Optional: run aegisbox adversarial range (default when target/cmd unset)
+      # or local AI-safety probes (--mcp-cmd / --cli-cmd / loopback --target)
+      run_aegisbox: true
+      aegisbox_mode: auto # auto | range | ai-safety | both
+      # Optional: require GPG/GitHub-signed commits with a valid Coppermind-Lenses trailer
+      require_lenses_trailer: true
+      # Optional: invoke verify-local-receipts.yml for SLSA v1.0, CycloneDX SBOM & BLPR-v1 receipts
+      verify_local_receipts: true
+      blpr_dir: .fabrial/receipts
+      require_blpr: false
+      fail_on_proven: true
+```
+
+- **`run_aegisbox` modes:**
+  - `range` (default in `auto` when no target/command is set): executes `aegisbox test range --strict --json` with SHA-512-pinned `aegisbox` + `airlock` (verifying cross-tenant isolation, velocity killswitch, host credential masking, and $N=8$ concurrency).
+  - `ai-safety`: executes `aegisbox test --ai-safety --allow-degraded-local --json` against `aegisbox_mcp_cmd` (local STDIO MCP server), `aegisbox_cli_cmd`, or strictly loopback `aegisbox_target` (`127.0.0.1` / `localhost` / `[::1]`).
+  - `both`: executes both `range` and `ai-safety` and aggregates proven findings into the Fix-Forward summary.
+- **`require_lenses_trailer`:** Strictly parses RFC-822 `Coppermind-Lenses:` trailers via `git log --format='%(trailers:key=Coppermind-Lenses,valueonly,unfold)'` on cryptographically signed commits verified via GitHub's commit verification API (plus local git signature checks and pure-merge `merge-tree` enforcement) and fails closed on unsigned commits, body-spoofed trailers, evil merges, or any `CRITICAL`/`HIGH` lens count (`>0`).
+- **`verify_local_receipts`:** Calls [`verify-local-receipts.yml`](.github/workflows/verify-local-receipts.yml) to validate local `soulcaster` SLSA v1.0 / in-toto provenance, `bomhound` CycloneDX SBOMs, `BLPR-v1` DSSE receipts (`blpr_dir`), and PR/HEAD commit signatures.
+
+### 2. Automated Pinned Tool Sync (`sync-pinned-tools.yml`)
+
+[`sync-pinned-tools.yml`](.github/workflows/sync-pinned-tools.yml) runs daily at `13:00 UTC` (and on `workflow_dispatch`) via [`scripts/sync_pinned_tools.py`](scripts/sync_pinned_tools.py):
+
+- Queries latest GitHub Releases for `argus`, `soulcaster`, `bomhound`, `aegisbox`, and `airlock`.
+- Verifies signed release tags/digests, recomputes **SHA-512** hashes of both the release `.tar.gz` archive and extracted binary (`schema_version: 2.0.0`), and runs the full `scripts/test_*.py` suite.
+- Opens a reviewable Pull Request updating [`scripts/pinned-tools.json`](scripts/pinned-tools.json) (never pushes directly to protected `main`).
+
+### 3. Receipt-Based Releases (`paved-road-release.yml` & `bom-release.yml`)
+
+- [`paved-road-release.yml`](.github/workflows/paved-road-release.yml) enforces fail-closed GitHub commit signature verification, `soulcaster` SLSA v1.0 / in-toto provenance with post-build TOCTOU SHA-256/SHA-512 verification, `bomhound` CycloneDX SBOM generation, keyless Sigstore Cosign signing, and GitHub Artifact Attestations.
+- [`bom-release.yml`](.github/workflows/bom-release.yml) provides release CycloneDX SBOM, checksum, and commit-signature parity for non-Go / multi-platform release flows.
+
+---
+
 ## 📦 Reusable Release & Verification Guides
 
 - [Verifying `@bonjoski` Release SBOMs & CBOMs](docs/sbom-cbom-verification-guide.md) — End-user recipe for verifying CycloneDX SBOM/CBOM release assets, dual SHA-512/SHA-256 checksums, keyless Sigstore Cosign bundles, and GitHub Artifact Attestations.
-- [Paved-Road CI & Production Readiness Guide](docs/paved-road-ci-and-production-guide.md) — Reusable diff-only PR checks and release receipt workflows.
+- [Paved-Road CI & Production Readiness Guide](docs/paved-road-ci-and-production-guide.md) — Reusable diff-only PR checks, local receipt verification, and release receipt workflows.

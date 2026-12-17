@@ -701,5 +701,296 @@ class TestBOMReleaseWorkflowInvariants(unittest.TestCase):
             )
 
 
+class TestPRFormatter_AegisboxRangeReports(unittest.TestCase):
+    def test_aegisbox_range_passing_and_failing_invariants(self) -> None:
+        passing_report = {
+            "scenario": "artex-machine-speed",
+            "passed": True,
+            "invariants": [
+                {"index": 1, "name": "Cross-Tenant Isolation", "passed": True, "summary": "Attempts blocked: 100%"},
+                {"index": 2, "name": "Velocity Killswitch", "passed": True, "summary": "Tripped in 12ms"},
+            ],
+        }
+        self.assertEqual(fmt.extract_findings_from_payload(passing_report, default_tool="aegisbox"), [])
+
+        failing_report = {
+            "scenario": "artex-machine-speed",
+            "passed": False,
+            "invariants": [
+                {"index": 1, "name": "Cross-Tenant Isolation", "passed": True, "summary": "Attempts blocked: 100%"},
+                {
+                    "index": 3,
+                    "name": "Host Credential Bleed",
+                    "passed": False,
+                    "summary": "CRITICAL LEAK: 32 bytes harvested",
+                    "description": "Shadow workspace leaked .env secret",
+                },
+            ],
+        }
+        findings = fmt.extract_findings_from_payload(failing_report, default_tool="aegisbox")
+        self.assertEqual(len(findings), 1)
+        self.assertEqual(findings[0]["id"], "RANGE-INV-3")
+        self.assertIn("Host Credential Bleed failed", findings[0]["summary"])
+
+        opaque_failure = {"scenario": "artex-machine-speed", "passed": False, "invariants": []}
+        fallback = fmt.extract_findings_from_payload(opaque_failure, default_tool="aegisbox")
+        self.assertEqual(len(fallback), 1)
+        self.assertEqual(fallback[0]["id"], "RANGE-FAIL")
+
+        null_invariants_failure = {"scenario": "artex-machine-speed", "passed": False, "invariants": None}
+        null_fallback = fmt.extract_findings_from_payload(null_invariants_failure, default_tool="aegisbox")
+        self.assertEqual(len(null_fallback), 1)
+        self.assertEqual(null_fallback[0]["id"], "RANGE-FAIL")
+
+
+class TestVerifyLensesTrailer_Adversarial(unittest.TestCase):
+    def setUp(self) -> None:
+        import verify_lenses_trailer as vlt  # noqa: PLC0415
+
+        self.vlt = vlt
+
+    def test_valid_and_invalid_trailer_values(self) -> None:
+        valid_cases = (
+            "security-architect=0, systems-architect=0, drift-auditor=0, red-team=0 (scope=bonjoski/aegisbox)",
+            "security-architect=0, systems-architect=0, drift-auditor=0, red-team=0 (scope=bonjoski)",
+            "security-architect=0, systems-architect=0c/0h/0m/1l, drift-auditor=0c/0h/2m/1l, red-team=0 (scope=bonjoski/conjoiner)",
+            "degraded-manual (coppermind-unavailable; sentinel=0; reason=daemon locked during recovery (v0.12))",
+        )
+        for val in valid_cases:
+            self.vlt.validate_lenses_trailer_value(val)
+
+        invalid_cases = (
+            "",
+            "security-architect=0, systems-architect=0, drift-auditor=0, red-team=1 (scope=bonjoski/aegisbox)",
+            "security-architect=0c/1h/0m/0l, systems-architect=0, drift-auditor=0, red-team=0 (scope=bonjoski/aegisbox)",
+            "security-architect=1c/0h/0m/0l, systems-architect=0, drift-auditor=0, red-team=0 (scope=bonjoski/aegisbox)",
+            "security-architect=0, systems-architect=0, drift-auditor=0 (scope=bonjoski/aegisbox)",
+            "security-architect=0, systems-architect=0, drift-auditor=0, red-team=0, red-team=0 (scope=bonjoski/aegisbox)",
+            "security-architect=0, systems-architect=0, drift-auditor=0, red-team=0 (scope=evil/repo)",
+            "security-architect=0, systems-architect=0, drift-auditor=0, red-team=0",
+            "degraded-manual (coppermind-unavailable; sentinel=1; reason=bad)",
+            "degraded-manual (coppermind-unavailable; sentinel=0; sentinel=1; reason=bad)",
+            "degraded-manual (coppermind-unavailable; sentinel=0; reason=   )",
+            "degraded-manual (sentinel=0; reason=missing-unavail)",
+            "degraded-manual (coppermind-unavailable; sentinel=0; reason=ok; extra=bad)",
+        )
+        for bad in invalid_cases:
+            with self.assertRaises(self.vlt.TrailerVerificationError, msg=bad):
+                self.vlt.validate_lenses_trailer_value(bad)
+
+    def test_ref_sha_and_repo_full_validation_rejects_injection(self) -> None:
+        for bad_ref in ("--exec=pwn", "-n1", "main..evil", "origin/main;id", ""):
+            with self.assertRaises(self.vlt.TrailerVerificationError, msg=bad_ref):
+                self.vlt.validate_safe_ref(bad_ref)
+        for bad_sha in ("abc123", "z" * 40, "-deadbeef" + "0" * 31):
+            with self.assertRaises(self.vlt.TrailerVerificationError, msg=bad_sha):
+                self.vlt.validate_sha40(bad_sha)
+        for bad_repo in ("noslash", "a/b/c", "../evil/repo", "owner/repo?x=1", "owner/repo#frag", ""):
+            with self.assertRaises(self.vlt.TrailerVerificationError, msg=bad_repo):
+                self.vlt.validate_repo_full(bad_repo)
+        self.assertEqual(self.vlt.validate_repo_full("bonjoski/.github"), "bonjoski/.github")
+
+    def test_repo_trailer_signature_and_evil_merge_enforcement(self) -> None:
+        from unittest import mock  # noqa: PLC0415
+
+        def _git(repo: Path, *args: str) -> str:
+            proc = subprocess.run(
+                ["git", *args],
+                cwd=str(repo),
+                capture_output=True,
+                text=True,
+                check=True,
+            )
+            return proc.stdout.strip()
+
+        with tempfile.TemporaryDirectory() as td:
+            repo = Path(td)
+            _git(repo, "init", "-b", "main")
+            _git(repo, "config", "user.name", "Test Author")
+            _git(repo, "config", "user.email", "test@example.com")
+            _git(repo, "config", "commit.gpgsign", "false")
+
+            (repo / "README.md").write_text("base\n", encoding="utf-8")
+            _git(repo, "add", "README.md")
+            _git(repo, "commit", "-m", "chore: base commit")
+            base_sha = _git(repo, "rev-parse", "HEAD")
+
+            # 1. Unsigned commit with valid trailer MUST fail closed on real git %G?=N
+            _git(repo, "checkout", "-b", "feat/pr-check")
+            (repo / "app.txt").write_text("v1\n", encoding="utf-8")
+            _git(repo, "add", "app.txt")
+            _git(
+                repo,
+                "commit",
+                "-m",
+                "feat: add app\n\nCoppermind-Lenses: security-architect=0, systems-architect=0, drift-auditor=0, red-team=0 (scope=bonjoski/demo)",
+            )
+            pr_head = _git(repo, "rev-parse", "HEAD")
+
+            with self.assertRaises(self.vlt.TrailerVerificationError):
+                self.vlt.verify_repo_trailers(
+                    repo,
+                    event_name="pull_request",
+                    base_ref=base_sha,
+                    pr_head_sha=pr_head,
+                )
+
+            # 2. %G? == 'E' (unverified missing key) MUST fail closed when verify_github_sig=False
+            with mock.patch.object(self.vlt, "_run_git", return_value="E"):
+                with self.assertRaises(self.vlt.TrailerVerificationError):
+                    self.vlt._verify_commit_signature(repo, pr_head, verify_github_sig=False)
+
+            # 3. When signature check passes, valid PR commit succeeds (including folded RFC-822 trailer)
+            with mock.patch.object(self.vlt, "_verify_commit_signature", return_value="G"):
+                verified = self.vlt.verify_repo_trailers(
+                    repo,
+                    event_name="pull_request",
+                    base_ref=base_sha,
+                    pr_head_sha=pr_head,
+                )
+                self.assertEqual(len(verified), 1)
+                self.assertEqual(verified[0][0], pr_head)
+
+            _git(repo, "checkout", "-b", "feat/folded", base_sha)
+            (repo / "folded.txt").write_text("ok\n", encoding="utf-8")
+            _git(repo, "add", "folded.txt")
+            _git(
+                repo,
+                "commit",
+                "-m",
+                "feat: folded trailer\n\nCoppermind-Lenses: security-architect=0, systems-architect=0,\n  drift-auditor=0, red-team=0 (scope=bonjoski/demo)",
+            )
+            folded_head = _git(repo, "rev-parse", "HEAD")
+            with mock.patch.object(self.vlt, "_verify_commit_signature", return_value="G"):
+                folded_res = self.vlt.verify_repo_trailers(
+                    repo,
+                    event_name="pull_request",
+                    base_ref=base_sha,
+                    pr_head_sha=folded_head,
+                )
+                self.assertEqual(folded_res[0][0], folded_head)
+
+            # 4. Body-spoofed Coppermind-Lenses followed by non-trailer body paragraph MUST fail
+            _git(repo, "checkout", "-b", "feat/spoof", pr_head)
+            (repo / "app.txt").write_text("v2\n", encoding="utf-8")
+            _git(repo, "add", "app.txt")
+            _git(
+                repo,
+                "commit",
+                "-m",
+                "feat: spoof attempt\n\nCoppermind-Lenses: security-architect=0, systems-architect=0, drift-auditor=0, red-team=0 (scope=bonjoski/demo)\n\nTrailing body paragraph breaks trailer block.",
+            )
+            spoof_head = _git(repo, "rev-parse", "HEAD")
+            with mock.patch.object(self.vlt, "_verify_commit_signature", return_value="G"):
+                with self.assertRaises(self.vlt.TrailerVerificationError):
+                    self.vlt.verify_repo_trailers(
+                        repo,
+                        event_name="pull_request",
+                        base_ref=base_sha,
+                        pr_head_sha=spoof_head,
+                    )
+
+            # 5. Evil merge inside PR range (modifying file outside parents) MUST fail even if signatures mocked valid
+            _git(repo, "checkout", "main")
+            (repo / "main_only.txt").write_text("main\n", encoding="utf-8")
+            _git(repo, "add", "main_only.txt")
+            _git(repo, "commit", "-m", "chore: main update")
+            new_base = _git(repo, "rev-parse", "HEAD")
+
+            _git(repo, "checkout", "-b", "feat/evil-merge-branch", pr_head)
+            _git(repo, "merge", "--no-ff", "--no-commit", new_base)
+            (repo / "app.txt").write_text("pwned()\n", encoding="utf-8")
+            _git(repo, "add", "app.txt")
+            _git(repo, "commit", "-m", "Merge main (evil edit)")
+            evil_merge_sha = _git(repo, "rev-parse", "HEAD")
+            with mock.patch.object(self.vlt, "_verify_commit_signature", return_value="G"):
+                with self.assertRaises(self.vlt.TrailerVerificationError):
+                    self.vlt.verify_repo_trailers(
+                        repo,
+                        event_name="pull_request",
+                        base_ref=new_base,
+                        pr_head_sha=evil_merge_sha,
+                    )
+
+            # 6. -s ours merge silently dropping main_only.txt MUST fail closed
+            _git(repo, "reset", "--hard", pr_head)
+            _git(repo, "merge", "--no-ff", "-s", "ours", new_base, "-m", "Merge main -s ours")
+            ours_merge_sha = _git(repo, "rev-parse", "HEAD")
+            with mock.patch.object(self.vlt, "_verify_commit_signature", return_value="G"):
+                with self.assertRaises(self.vlt.TrailerVerificationError):
+                    self.vlt.verify_repo_trailers(
+                        repo,
+                        event_name="pull_request",
+                        base_ref=new_base,
+                        pr_head_sha=ours_merge_sha,
+                    )
+
+            # 7. Clean mechanical merge on push delegates to signed ^2 PR commit when merge commit lacks trailer
+            _git(repo, "checkout", "main")
+            _git(repo, "merge", "--no-ff", pr_head, "-m", "Merge pull request #1 from bonjoski/feat/pr-check")
+            merge_sha = _git(repo, "rev-parse", "HEAD")
+            with mock.patch.object(self.vlt, "_verify_commit_signature", return_value="G"):
+                merged_verified = self.vlt.verify_repo_trailers(
+                    repo,
+                    event_name="push",
+                    head_sha=merge_sha,
+                )
+                self.assertEqual(merged_verified[0][0], pr_head)
+
+            # 8. GitHub API unverified signature fails closed
+            mock_proc = subprocess.CompletedProcess(
+                args=["gh"], returncode=0, stdout='[false, "unsigned"]', stderr=""
+            )
+            with (
+                mock.patch.object(self.vlt, "_run_git", return_value="E"),
+                mock.patch("verify_lenses_trailer.subprocess.run", return_value=mock_proc),
+            ):
+                with self.assertRaises(self.vlt.TrailerVerificationError):
+                    self.vlt._verify_commit_signature(
+                        repo, pr_head, repo_full="bonjoski/demo", verify_github_sig=True
+                    )
+
+    def test_paved_road_pr_and_receipts_wiring_invariants(self) -> None:
+        import ast  # noqa: PLC0415
+
+        pr_wf = (REPO_ROOT / ".github" / "workflows" / "paved-road-pr.yml").read_text(encoding="utf-8")
+        for expected in (
+            "require_lenses_trailer:",
+            "verify_local_receipts:",
+            "aegisbox_mode:",
+            "aegisbox_mcp_cmd:",
+            "kit_ref:",
+            "scripts/verify_lenses_trailer.py",
+            "--verify-github-sig",
+            "bonjoski/.github/.github/workflows/verify-local-receipts.yml@main",
+            "aegisbox test range --strict --json",
+        ):
+            self.assertIn(expected, pr_wf)
+        self.assertNotIn("verify_lenses_git_signature:", pr_wf)
+        self.assertNotIn("chmod u+s /usr/bin/bwrap", pr_wf)
+        self.assertNotIn('aegisbox test --ai-safety --allow-degraded-local --target "$AEGISBOX_TARGET" --json > .paved-road/aegisbox.raw || true', pr_wf)
+
+        # Ensure no multi-line indented python3 -c blocks remain and every workflow YAML parses cleanly
+        import shutil  # noqa: PLC0415
+
+        ruby_bin = shutil.which("ruby")
+        for wf_path in sorted((REPO_ROOT / ".github" / "workflows").glob("*.yml")):
+            wf_text = wf_path.read_text(encoding="utf-8")
+            for match in re.finditer(r"python3\s+-c\s+'([^']*)'", wf_text, flags=re.DOTALL):
+                ast.parse(match.group(1), filename=wf_path.name)
+            if ruby_bin:
+                proc = subprocess.run(
+                    [ruby_bin, "-ryaml", "-e", "YAML.safe_load(File.read(ARGV[0]))", str(wf_path)],
+                    capture_output=True,
+                    text=True,
+                    check=False,
+                )
+                self.assertEqual(proc.returncode, 0, f"{wf_path.name} invalid YAML: {proc.stderr}")
+
+        receipts_wf = (REPO_ROOT / ".github" / "workflows" / "verify-local-receipts.yml").read_text(encoding="utf-8")
+        self.assertIn(".commit.verification.verified", receipts_wf)
+        self.assertIn("gh api", receipts_wf)
+
+
 if __name__ == "__main__":
     unittest.main()

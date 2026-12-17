@@ -216,6 +216,39 @@ def extract_findings_from_payload(payload: Any, default_tool: str = "paved-road"
             val = payload.get(key)
             if isinstance(val, list):
                 candidates.extend(val)
+        if "invariants" in payload or ("scenario" in payload and "passed" in payload):
+            scenario = str(payload.get("scenario") or "artex-range")
+            raw_invariants = payload.get("invariants")
+            invariants_list = raw_invariants if isinstance(raw_invariants, list) else []
+            range_failures: list[dict[str, Any]] = []
+            for inv in invariants_list:
+                if isinstance(inv, dict) and inv.get("passed") is not True:
+                    range_failures.append(
+                        {
+                            "tool": default_tool,
+                            "probe_id": f"RANGE-INV-{inv.get('index', '?')}",
+                            "location": scenario,
+                            "proven": True,
+                            "summary": f"{inv.get('name', 'Invariant')} failed: {inv.get('summary', 'check failed')}",
+                            "why_one_liner": str(
+                                inv.get("description") or "Aegisbox adversarial range invariant failed."
+                            ),
+                            "fix_patch_hint": "aegisbox test range --strict --json",
+                        }
+                    )
+            if payload.get("passed") is not True and not range_failures:
+                range_failures.append(
+                    {
+                        "tool": default_tool,
+                        "probe_id": "RANGE-FAIL",
+                        "location": scenario,
+                        "proven": True,
+                        "summary": str(payload.get("error") or "Aegisbox adversarial range check failed"),
+                        "why_one_liner": "Aegisbox range report marked passed=false.",
+                        "fix_patch_hint": "aegisbox test range --strict --json",
+                    }
+                )
+            candidates.extend(range_failures)
         if not candidates and ("proven" in payload or "summary" in payload):
             candidates.append(payload)
 
