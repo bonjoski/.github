@@ -22,6 +22,8 @@ When working in `.github`, you act as the **Lead Governance, Security Policy & C
 3. **Strict Commit & Signing Invariants:**
    - Every commit must be cryptographically signed with GPG key `7BB5B44244E586B0` (`git commit -S`).
    - Explicit user approval is required prior to any commit.
+   - Never add AI `Co-Authored-By:` trailers (human accountability rests solely with the GPG-signed author).
+   - Lead commit and PR descriptions with a concise 1–3 sentence curated *what + why* summary.
 
 ---
 
@@ -31,6 +33,9 @@ When working in `.github`, you act as the **Lead Governance, Security Policy & C
 .github/
 ├── README.md                  # Public organization profile landing page
 ├── SECURITY.md                # Org-wide vulnerability disclosure policy
+├── CONTRIBUTING.md            # Org-wide contribution & AI-assisted review policy
+├── PULL_REQUEST_TEMPLATE.md   # Default PR checklist & self-attestation
+├── ISSUE_TEMPLATE/            # Org-wide issue forms (bug reports, feature stories)
 ├── AGENTS.md                  # AI agent governance instructions
 ├── CLAUDE.md                  # Claude Code operational guide
 └── llms.txt                   # LLM context summary
