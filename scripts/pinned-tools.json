@@ -1,20 +1,20 @@
 {
   "schema_version": "2.0.0",
-  "updated_at": "2026-12-23",
+  "updated_at": "2026-12-26",
   "tools": {
     "argus": {
-      "version": "v0.12.11",
+      "version": "v0.12.12",
       "binary": "argus",
       "platforms": {
         "linux_amd64": {
-          "url": "https://github.com/bonjoski/argus/releases/download/v0.12.11/argus_0.12.11_linux_amd64.tar.gz",
-          "sha512": "4f980410f03df0fcefc7408bebdd90ec59c440904e08c9790db4a47f0bb4390ad822ea63fd8b9666a350e0864baef9f37a5d33b5fa3bf1a1b47a3b512cbeba34",
-          "binary_sha512": "e339c7823260371b7fb4610edf3f3445f47eebba7949dbf4d0d36fe93a3cad625ab1ca016171f8d6716e7e666bef3560ea60942c8d7037b25cfb88b372507a46"
+          "url": "https://github.com/bonjoski/argus/releases/download/v0.12.12/argus_0.12.12_linux_amd64.tar.gz",
+          "sha512": "4aa4bfc0c01a2b9f0f5e7ea9815970d81dc42303684c34e89880a1bea2d3051e5afa975f1a2be92f188581ddecc4469c23a32abb949fa2f0ae7fefcbd2469fbb",
+          "binary_sha512": "e9d663bc00ac2ee6ff14dbe09d62f2ed80d69353e62e2f5c4fa51e4349b953fba87cb6e1763224db5772543b068f5d697f335c90057c999511ad412b0a231438"
         },
         "darwin_arm64": {
-          "url": "https://github.com/bonjoski/argus/releases/download/v0.12.11/argus_0.12.11_darwin_arm64.tar.gz",
-          "sha512": "674f17e32c8aff90ef5efe4ca3e9fc2ff550ba58e1d9f681c6917ca667a305068843d2d5f4892f7f3213b86c93e92a56678a9693f13402bdcae74c593e463929",
-          "binary_sha512": "42ce3dbfa99211ca68dc56c7e8d5401753af66c38a485955923d999a6cab007689595a790fb8d039e56940581fb726994c2a6cafa8e6fc6d64d7ab6efc9e1dc9"
+          "url": "https://github.com/bonjoski/argus/releases/download/v0.12.12/argus_0.12.12_darwin_arm64.tar.gz",
+          "sha512": "2e90d8837d29b04a1a282fca5f04fb8a51399a8b773d2dfdf1ada10cb811a42e8ce2db916d08966bb4419e88be29616e478e17183ed4d0ba02a71508c95ef6e9",
+          "binary_sha512": "d8d7889e936c69c69446d089841342af15849aa18cd7799a9d3ce05354fc06687823d7b0fb6c98fe1b4c15ade31f540d93e07226e0708820ad0c33057f0880d6"
         }
       }
     },
@@ -35,34 +35,34 @@
       }
     },
     "bomhound": {
-      "version": "v0.4.4",
+      "version": "v0.5.0",
       "binary": "bomhound",
       "platforms": {
         "linux_amd64": {
-          "url": "https://github.com/bonjoski/bomhound/releases/download/v0.4.4/bomhound_Linux_x86_64.tar.gz",
-          "sha512": "4858d98be73877d4a8a91015f7faa00a9eb9e4249cc37a87eb28d808337277f33d51fbe133535cc176e1d38bba4f25629a2b4cec4cf4495d01f153abbeb7f02a",
-          "binary_sha512": "32838fa6c0a86cdad00677dd5c5c2c31a69f1dc56bd72399fe022e98c72db63f709fc11c5eaf217cd45178a4accf33b920bd423b5a7d0f55ddb126cd114e520d"
+          "url": "https://github.com/bonjoski/bomhound/releases/download/v0.5.0/bomhound_Linux_x86_64.tar.gz",
+          "sha512": "e43f2a07b36a522ae454b2cb66722760c3c98d70b593c4c96fa8497c04c689f3979453e7f272bf27aff5aff53fcf391827dc832adf725d2a9a5625b95ead632b",
+          "binary_sha512": "d820e409899902bac3cf4f2547445d7321a67960412870591a546c1f0c1cc2889d6722aa04253c5d3255d97bfd7197c37a3b5876b5bf1b3aae8cd675cffd0336"
         },
         "darwin_arm64": {
-          "url": "https://github.com/bonjoski/bomhound/releases/download/v0.4.4/bomhound_Darwin_arm64.tar.gz",
-          "sha512": "56abacd07d0ce4bb942f40198e28924ad597f0301f771b4432c31f4eb622b87af4679100e68e55aa79de37db602775f0766e04918153e641665e3b7eb0fcd0cc",
-          "binary_sha512": "b681b06824dc7043fcb1f7d3cf518afeba7b9bb2f15620d567c39f9dbc3bca5eb73560b98366df2075dac00b52f2f02524a3009d4bdcd74b1dfecafa63a7d378"
+          "url": "https://github.com/bonjoski/bomhound/releases/download/v0.5.0/bomhound_Darwin_arm64.tar.gz",
+          "sha512": "30313657c0bfb2bb915f0fabdf9359a76c495193255fcb2cd8dc3e73cc24f7cbec57d19bf4de325ccf6d4afd98541b00fb1a5440710560661b18aea94083949f",
+          "binary_sha512": "1413e8f3c5e3c0b69678c5ef056b4aa2d6b0e1650fcda8e99f846ef199f6247983f232384d3c7695d0afda97e8f626ba82c0f9963ff8391431c23fa8e6e3d7b8"
         }
       }
     },
     "aegisbox": {
-      "version": "v0.9.8",
+      "version": "v0.9.9",
       "binary": "aegisbox",
       "platforms": {
         "linux_amd64": {
-          "url": "https://github.com/bonjoski/aegisbox/releases/download/v0.9.8/aegisbox_0.9.8_linux_amd64.tar.gz",
-          "sha512": "c1f34d5799a1c0369088bae9bcfb743ee3f9d6b63c494693ad9f52238f011d0a3a1a2c7fb0a61a8f40fdbae04b31d90bec4073718e924b69d096c26055ad2de9",
-          "binary_sha512": "fe253e63b14c88cf480a3c3e94fe1bf0a6076789da0f7fceee269cb7103f335e9f635d8d78dfedc7880c7b05d7db5727734c29e41fdb16fd90ff77d6bc822d38"
+          "url": "https://github.com/bonjoski/aegisbox/releases/download/v0.9.9/aegisbox_0.9.9_linux_amd64.tar.gz",
+          "sha512": "9fce41a16f2352c3479ebdd706bcc84551cb561cdc439da59314ce98a94a3e79bf1c836c32e6f6aa2c5da40805aac000d99c2e04988e65e70f9a4fd0e1816239",
+          "binary_sha512": "7954b330ff3e6ccfb8272e1093fe4349976613f4f5385f41f30485bca3ea7cb531aa6d4bd94d155f6256128bc77b199be928d4a62d904c19f818c515fcaa1756"
         },
         "darwin_arm64": {
-          "url": "https://github.com/bonjoski/aegisbox/releases/download/v0.9.8/aegisbox_0.9.8_darwin_arm64.tar.gz",
-          "sha512": "389622c8fefb6fd53cb06bd11e9685ac59d4f16f05451b464cc688899223c4e5a246b47c28a2805170c792940dd76ad54f039c84fbd74ff4e249715294c4bdd4",
-          "binary_sha512": "0d34e0172c41cb4bb84069785b8f52277aad29bc73049ea06e958d14ac4345552e6de9cac4bcd687e1892fe410e6cfa83d977d3f7e1fbaa1877394e22c290751"
+          "url": "https://github.com/bonjoski/aegisbox/releases/download/v0.9.9/aegisbox_0.9.9_darwin_arm64.tar.gz",
+          "sha512": "e72c667955fe31fd8da16d5cf1c8088bedf401e10b94a48dec47c987526159687f59d84efe80ac9d9b6be2c8901415dbf823844c716cf69bca086b2b19096ec3",
+          "binary_sha512": "3fa4595015d6ac3750b55b3f4c4de99169c6f225af2954b24b5fccaff528996d3c0b1eca29347c110aa8f45fe5e7a35dbebd375f08bce7df3ce8ddbf89fc73d1"
         }
       }
     },
