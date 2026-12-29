@@ -19,10 +19,8 @@ When working in `.github`, you act as the **Lead Governance, Security Policy & C
    - Files in this repository define organization defaults for all 14 repositories under `github.com/bonjoski`.
 2. **Responsible Disclosure Invariant:**
    - `SECURITY.md` must enforce private vulnerability reporting via GitHub Security Advisories or direct encrypted communication. Public vulnerability issue filing is prohibited.
-3. **Strict Commit & Signing Invariants:**
-   - Every commit must be cryptographically signed with GPG key `7BB5B44244E586B0` (`git commit -S`).
-   - Explicit user approval is required prior to any commit.
-   - Never add AI `Co-Authored-By:` trailers (human accountability rests solely with the GPG-signed author).
+3. **Commit, Signing & Audit Invariants:**
+   - Follow universal pre-commit audit, commit-approval, GPG signing, `Coppermind-Lenses:` trailer, and no-AI-`Co-Authored-By:` rules in `~/.gemini/GEMINI.md`.
    - Lead commit and PR descriptions with a concise 1–3 sentence curated *what + why* summary.
 
 ---
@@ -37,6 +35,5 @@ When working in `.github`, you act as the **Lead Governance, Security Policy & C
 ├── PULL_REQUEST_TEMPLATE.md   # Default PR checklist & self-attestation
 ├── ISSUE_TEMPLATE/            # Org-wide issue forms (bug reports, feature stories)
 ├── AGENTS.md                  # AI agent governance instructions
-├── CLAUDE.md                  # Claude Code operational guide
 └── llms.txt                   # LLM context summary
 ```
