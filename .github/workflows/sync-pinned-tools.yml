@@ -2,8 +2,8 @@ name: Sync Pinned Paved-Road Tools
 
 on:
   schedule:
-    # Check daily at 13:00 UTC for new signed bonjoski tool releases and open a PR.
-    - cron: "0 13 * * *"
+    # Check weekly on Mondays at 13:00 UTC (1h before sync-caller-pins) for new signed bonjoski tool releases and open a PR.
+    - cron: "0 13 * * 1"
   workflow_dispatch:
 
 permissions:
